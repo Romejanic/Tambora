@@ -23,9 +23,10 @@
 
 <p align="center"><i>Measured on an RTX 5090. Still, viewport and film: the Barbershop scene.</i><br><a href="docs/BENCHMARKS.md">All numbers, and how they were measured</a></p>
 
-<!-- TRAILER: to play it right here with sound, edit this file on github.com and drag docs/readme/trailer.mp4 onto this line. GitHub puts in a link; then remove the picture below. -->
+<!-- TRAILER WITH SOUND: edit this file on github.com, drag docs/readme/trailer.mp4 onto this line, and delete the picture and the caption below. -->
 <p align="center">
-  <a href="docs/readme/trailer.mp4"><img src="docs/readme/trailer.jpg" width="80%" alt="Watch the trailer"></a>
+  <img src="docs/readme/trailer.webp" width="100%" alt="Ten seconds from the trailer: light fills the Barbershop, 5.6 times faster than Cycles, the live viewport beside the final render, films made with Fast Animation"><br>
+  <i>Ten seconds from the trailer. The whole one, with sound: <a href="docs/readme/trailer.mp4?raw=true">download (47 seconds, 9 MB)</a></i>
 </p>
 
 ## Work in the light
