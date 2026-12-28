@@ -1,0 +1,42 @@
+#version 460
+// Bakes the BSDF tables (layout and axes: shared/lut_layout.h). Deterministic: fixed Hammersley points, no time or device dependent input.
+// push: p[0] = output buffer; u[0] = job (0 GGX E, 1 glass, 2 averages, 3 anisotropic E, 4 anisotropic glass), u[1] = samples per cell, u[2] = first invocation index
+#include "lib/common.glsl"
+#include "lib/bsdf_fresnel.glsl"
+#include "lib/bsdf_ggx.glsl"
+layout(local_size_x = 64) in;
+void put(uint o, float v) { RwF32(pc.p[0] + 4ul * o).v = v; }
+vec2 hammersley(uint i, uint n) { return vec2((float(i) + 0.5) / float(n), float(bitfieldReverse(i)) * 2.3283064365386963e-10); }
+float axis(uint i) { return float(i) / float(LUT_N - 1u); }
+// One visible-normal sample: white reflection weight, reflected and refracted parts for a dielectric of relative index eta
+struct Smp { float c, wr, Fr, Ft; };
+Smp one(vec3 o, float ax, float ay, float eta, vec2 u) {
+    Smp s; vec3 h = ggxSampleVndf(o, ax, ay, 1.0, u); float lo = ggxLen(o, ax, ay), c = clamp(dot(h, o), 0.0, 1.0); s.c = c; vec3 w = 2.0 * c * h - o; s.wr = w.z > 0.0 ? ggxG2G1(lo, ggxLen(w, ax, ay), o.z, w.z) : 0.0;
+    float fr = fresnelDielectric(c, eta), g = 1.0 / eta, ct = refractCos2(c, eta); s.Fr = fr * s.wr; s.Ft = 0.0;
+    if (fr < 1.0 && ct > 0.0) { w = (g * c - sqrt(ct)) * h - g * o; if (w.z < 0.0) s.Ft = (1.0 - fr) * ggxG2G1(lo, ggxLen(w, ax, ay), o.z, -w.z); }
+    return s;
+}
+vec3 viewDir(float mu) { return vec3(sqrt(max(0.0, 1.0 - mu * mu)), 0.0, mu); }
+void main() {
+    uint id = gl_GlobalInvocationID.x + pc.u[2], N = pc.u[1], ix = id % LUT_N, iy = (id / LUT_N) % LUT_N, iz = (id / (LUT_N * LUT_N)) % LUT_N, side = id / (LUT_N * LUT_N * LUT_N);
+    float rough = max(axis(ix), 1e-4), alpha = rough * rough, mu = sqr(max(axis(iy), 1e-2));
+    if (pc.u[0] == 0u) {
+        if (id >= LUT_N * LUT_N) return; vec3 o = viewDir(mu), s = vec3(0);
+        for (uint i = 0u; i < N; i++) { Smp m = one(o, alpha, alpha, 1.5, hammersley(i, N)); float p = pow5(1.0 - m.c); s += m.wr * vec3(1, p, m.c * p * (1.0 - m.c)); }
+        uint q = LUT_GGX + 4u * id; put(q, s.x / float(N)); put(q + 1u, s.y / s.x); put(q + 2u, s.z / s.x); put(q + 3u, 0.0);
+    } else if (pc.u[0] == 1u) {
+        if (side > 1u) return; float z = clamp(axis(iz), 1e-4, 0.99), ior = iorFromF0(sqr(z * z)), eta = side == 0u ? ior : 1.0 / ior; vec3 o = viewDir(mu), s = vec3(0);
+        for (uint i = 0u; i < N; i++) { Smp m = one(o, alpha, alpha, eta, hammersley(i, N)); s += vec3(m.wr, m.Fr, m.Fr + m.Ft); }
+        float F0 = f0FromIor(ior); uint q = LUT_GLASS + 2u * id; put(q, s.z / float(N)); put(q + 1u, saturate((s.y / s.x - F0) / (1.0 - F0)));
+    } else if (pc.u[0] == 2u) { // id: rough, z, side ; the average over mu uses its own stratified samples
+        uint k = id / (LUT_N * LUT_N); if (k > 2u) return; float z = clamp(axis(iy), 1e-4, 0.99), ior = iorFromF0(sqr(z * z)), eta = k == 0u ? ior : 1.0 / ior, s = 0.0; if (k == 2u && iy > 0u) return;
+        for (uint i = 0u; i < N; i++) { float m = sqrt((float(i) + 0.5) / float(N)); vec2 u = vec2(fract(float(i) * 0.7548776662), fract(float(i) * 0.5698402910)); Smp t = one(viewDir(max(m, 1e-4)), alpha, alpha, eta, u); s += k == 2u ? t.wr : t.Fr + t.Ft; } // m^2 uniform = cosine weight
+        put(k == 2u ? LUT_EAVG + ix : LUT_GLASS_EAVG + (k * LUT_N + iy) * LUT_N + ix, s / float(N));
+    } else { // 3: [phi][q][mu][rough] reflection only; 4: [side][z][phi][q][mu][rough] glass
+        bool g = pc.u[0] == 4u; uint n = g ? LUT_GN : LUT_AN, nq = g ? LUT_GQ : LUT_AQ, np = g ? LUT_GP : LUT_AP, k = id / (n * n), zi = k / (nq * np); if (zi >= (g ? 2u * LUT_GZ : 1u)) return;
+        float m = sqr(max(float((id / n) % n) / float(n - 1u), 1e-2)), q = max(float(k % nq) / float(nq - 1u), 1e-2), ax = sqr(max(float(id % n) / float(n - 1u), 1e-3)), ay = max(ax * q * q, 1e-6), cp = float((k / nq) % np) / float(np - 1u);
+        vec3 o = vec3(sqrt(1.0 - m * m) * vec2(cp, sqrt(1.0 - cp * cp)), m); float z = clamp(float(zi % LUT_GZ) / float(LUT_GZ - 1u), 1e-2, 0.99), eta = iorFromF0(sqr(z * z)), s = 0.0; if (zi >= LUT_GZ) eta = 1.0 / eta;
+        for (uint i = 0u; i < N; i++) { Smp t = one(o, ax, ay, eta, hammersley(i, N)); s += g ? t.Fr + t.Ft : t.wr; }
+        put((g ? LUT_ANISOG : LUT_ANISO) + id, s / float(N));
+    }
+}

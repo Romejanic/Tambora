@@ -1,0 +1,155 @@
+#version 460
+// VARIANT SORTED -DSORTED=1
+// SOURCE COMPILED -DSORTED=1 -DVM_COMPILED=1
+// Primary vertex of tiers 1 and 2: runs the material once, writes what needs no sampling (emission, background, alpha, guides), the compact
+// surface for reservoirs and filters, and starts two rays: G (diffuse and rough lobes) and S (sharp lobes, refraction, what lies behind lamps and filters).
+// Follows pt_shade.comp for a camera vertex line by line; a change there must be repeated here.
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "lib/spec.glsl"
+uint gPx = 0u; bool gAov = false;
+bool gMute = false; // the sharp ray and the surface have their samples: only the diffuse ray still needs this pixel (Frame.rest)
+#define VM_AOV(hash, color, value) aovWrite(hash, color, value)
+void aovWrite(uint hash, vec3 c, float v);
+#include "lib/surface.glsl"
+#include "lib/vm.glsl"
+#include "lib/lights.glsl"
+#include "lib/trace.glsl"
+#include "lib/vm_rays.glsl"
+#include "lib/path.glsl"
+#include "lib/adaptive.glsl"
+#include "lib/alpha_resolve.glsl"
+#include "lib/camera.glsl"
+#include "lib/reservoir.glsl"
+#include "lib/rt_history.glsl"
+#include "lib/rt_lowres.glsl"
+#include "lib/groups.glsl"
+#include "lib/bsdf_store.glsl"
+#include "lib/sss_start.glsl"
+#ifdef VM_COMPILED
+const uint VM_COMPILED_BODY = 0u; // replaced by the scene's materials (src/render/matgen.cpp)
+#endif
+#ifdef SORTED // the pixels in the order of their materials (pt_sort.comp), so that a subgroup runs one material program: p[9] that order, counter CNT_CUR their number
+layout(local_size_x = 64) in;
+#else
+layout(local_size_x = 8, local_size_y = 8) in;
+#endif
+Surf gSf; GBuf gGb; uint gOut = NONE; // the records of this pixel, written once by main
+vec3 gDim = vec3(1); float gDimA = 1.0; // what media in front leave of this surface; paths that start here carry it already (Path.T)
+void aovWrite(uint hash, vec3 c, float v) { if (!gAov || gMute) return; for (uint k = 0u; k < F.aovCount; k++) if (F.aovHash[k] == hash) filmAdd(gPx, FS_AOV0 + k, (F.aovValueMask >> k & 1u) != 0u ? vec4(v, 0, 0, 0) : vec4(c, 1)); }
+const uint CNT_S = 8u, CNT_G = 9u;
+void push(uint cnt, uint64_t q, uint i) { uint n = atomicAdd(RwU32(pc.p[3] + 4ul * cnt).v, 1u); RwU32(q + 4ul * n).v = i; }
+void filmAddNz(uint px, uint slot, vec4 v) { if (v != vec4(0) && !gMute) filmAdd(px, slot, v); } // adding zero changes nothing in the film: no read and write for it
+void emitted(uint i, vec3 L, bool env, uint group) { if (gMute) return; L *= gDim; L = clampContribution(L, false); filmAdd(i, FS_COMBINED, vec4(L, 0)); filmGroup(i, group, L); if (F.filmPasses != 0u) filmAdd(i, env ? FS_ENV : FS_EMIT, vec4(L, 0)); }
+
+void body(BSDF_REF Bsdf b) { // p[0] hits, p[1] paths (S), p[2] queue S, p[3] counters, p[4] queue G, p[5] shadow requests (ambient occlusion pass), p[6] closures for rt_shade (u[0]: room for them in words, 0 = none), p[7] SssRec, p[8] subsurface queue, p[9] pixel order (SORTED)
+#ifdef SORTED
+    uint q = QUEUE_INDEX;
+    if (pc.u[1] == 0u) { if (q >= U32(pc.p[3] + 4ul * CNT_CUR).v) return; }
+    else { // compiled materials in parts, a dispatch each, and the interpreter for the rest: u[2..3] this dispatch's table (rt_gbuf_parts.comp), the thread's pixel found there
+        q = partIndex(packUint2x32(uvec2(pc.u[2], pc.u[3])), q); if (q == NONE) return;
+    }
+    uint i = U32(pc.p[9] + 4ul * q).v; uvec2 px = uvec2(i % F.width, i / F.width);
+#else
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x;
+#endif
+    HitRec h = HitBuf(pc.p[0] + SZ_HIT * i).h; PathBuf pb = PathBuf(pc.p[1] + SZ_PATH * i);
+    Path p; if ((RT.flags & RTF_TRACED) != 0u) p = pb.p; else { CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0); p.O = r.O; p.D = r.D; p.pdf = 0.0; p.T = vec3(1); p.flags = PF_CAMERA | PF_SINGULAR | PS_SINGULAR_ONLY; p.depths = 0u; p.width = r.width0; p.spread = r.spread; p.minPdf = 1e30; p.tmin = 0.0; }
+    if ((RT.flags & RTF_DIM_FIRST) != 0u) { vec4 d = RwV4(RT.medT + 16ul * uint64_t(i)).v; gDim = d.rgb; gDimA = d.w; }
+    gOut = i; Surf sf; sf.P = sf.Pl = p.O + p.D * (h.inst == NONE ? 1e6 : h.t); sf.Ng = sf.N = packN(-p.D); sf.dsLum = 0u; sf.af = 0u; sf.inst = NONE; sf.t = h.inst == NONE ? 1e6 : h.t; GBuf gb; gb.D = p.D; gb.width = p.width + p.spread * sf.t; gb.fd = gb.fs = uvec2(0); gb.dAlb = gb.sAlb = 0u; gb.pad = vec2(0);
+    X2R(i).kind = X2_NONE; X2R(i).E = uvec2(0); gSf = sf; gGb = gb; if (maxc(p.T) <= 0.0 || pixelDone(i)) return; // what every early return leaves (main writes it)
+    const bool noRest = (RT.flags & RTF_SHARP_ONLY) != 0u || restDone(i); gMute = F.rest != 0ul && sharpDone(i); if (gMute && h.inst >= F.instanceCount) return; /* nothing there for the diffuse ray */
+    Rng g = rngInit(px, F.sampleIndex, F.seed, 128u); bool miss = h.inst == NONE, lightHit = !miss && h.inst >= F.instanceCount;
+    if (F.catcherSlot != NONE && (RT.flags & RTF_REALTIME) == 0u && !miss && !lightHit && (getInst(h.inst).flags & INST_SHADOW_CATCHER) != 0u) { pb.p = p; push(CNT_S, pc.p[2], i); return; } // needs a pair of paths with equal random numbers: pt_shade starts both from the camera ray
+    ShadeData s; uint prog = NONE; vec3 Le = vec3(0);
+    if (miss || lightHit) {
+        s.P = miss ? p.D * 1e6 : sf.P; s.N = s.Ng = s.I = -p.D; s.Pobj = s.P; s.Nobj = s.N; s.dPdx = s.dPdy = vec3(0); s.bary = s.dbdx = s.dbdy = vec2(0); s.inst = s.prim = s.mesh = s.material = NONE; s.backface = false; s.time = F.shutterTime; s.volumeDensity = vec3(0); s.rayLength = h.t; s.coneWidth = 0.0;
+        if (miss) for (uint k = 0u; k < F.sunCount; k++) { vec3 L; float q; if (!hitSun(k, p.D, L, q)) continue; Light l = getLight(k); if ((l.instance & RAY_CAMERA) != 0u && (l.flags & LIGHT_MIS) != 0u) emitted(i, L, false, l.lightGroup); }
+        if (miss && (F.envHidden & RAY_CAMERA) != 0u) return;
+        if (miss) { if (F.envPc != NONE) { prog = F.envPc; s.dPdx = vec3(p.spread); } else Le = envRadiance(p.D); } else { vec2 luv; float q; uint lid = h.inst - F.instanceCount; if (!hitLight(lid, p.O, p.D, h.t, Le, q, luv)) Le = vec3(0); s.bary = luv; s.prim = lid; prog = getLight(lid).pc; s.rayLength = lampRayLength(getLight(lid), p.O, p.D, h.t); s.P = p.O + p.D * s.rayLength; }
+    } else { s = loadSurface(h.inst, h.prim, h.bary, p.D, h.t, gb.width, F.shutterTime); prog = getMat(s.material).pcSurface; }
+    s.pathFlags = p.flags & 255u; s.depth = s.diffuseDepth = s.glossyDepth = s.transmitDepth = s.transparentDepth = 0u;
+    bsdfInit(b, s.Ng, !s.backface); b.Ns = s.N; gPx = i; gNodeSeed = hash2(i, 0u); gAov = F.aovCount > 0u; if (prog != NONE) {
+#ifdef VM_COMPILED
+        vmCompiled(prog, s, b);
+#else
+        vmSurface(prog, s, b);
+#endif
+    }
+    if (miss || lightHit) {
+        if (prog != NONE) Le = miss ? b.emission : Le * b.emission / getLight(s.prim).gain; if (miss && (F.flags & FR_TRANSPARENT_FILM) != 0u) return;
+        if (maxc(Le) > 0.0) emitted(i, Le, miss, miss ? F.worldLightGroup : getLight(s.prim).lightGroup); if (miss) filmAddNz(i, FS_COMBINED, vec4(0, 0, 0, gDimA)); filmAddNz(i, FS_ALBEDO, vec4(min(Le, vec3(1)) * gDimA, 0));
+        if (miss || F.transparentBounces == 0u) return; p.flags |= PS_AUX_DONE; p.depths += 1u << 24; p.tmin = h.t * (1.0 + 4e-6) + 1e-7; pb.p = p; push(CNT_S, pc.p[2], i); return; // the scene goes on behind a lamp
+    }
+    if ((getInst(s.inst).flags & INST_HOLDOUT) != 0u) return;
+    if ((getMat(s.material).flags & MAT_HAS_ALPHA) != 0u && !alphaKept(s.inst)) resolveAlpha(b);
+    filmAddNz(i, FS_COMBINED, vec4(0, 0, 0, gDimA * (1.0 - clamp(avg3(b.transparent) + b.holdout, 0.0, 1.0)))); vec3 wo = -p.D; if (maxc(b.emission) > 0.0) emitted(i, b.emission, false, getInst(s.inst).lightGroup);
+    if ((F.filmPasses & 2u) != 0u && !gMute && (RT.flags & RTF_REALTIME) == 0u) { // ambient occlusion pass, as in pt_shade
+        vec3 n = vec3(0); for (int j = 0; j < b.count; j++) if (lobeFamily(b.lobes[j].type) != LT_GGX) n += b.lobes[j].N * avg3(abs(b.lobes[j].weight)); Rng ga = rngInit(px, F.sampleIndex, F.seed, 900u);
+        ShadowReq r; r.D = sampleCosine(rand2(ga), dot(n, n) > 0.0 ? normalize(n) : s.N); r.O = offsetOrigin(s.P, s.Ng, r.D); r.tmax = F.aoDistance > 0.0 ? F.aoDistance : 1e30; r.pixel = i; r.L = 1.0 - saturate3(b.transparent); r.Ldiff = vec3(0); r.light = 0u; r.cat = CAT_AO; r.uv = vec2(0); r.width = s.coneWidth; r.spread = 0.0;
+        if (maxc(r.L) > 0.0) { uint n2 = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_SHADOW).v, 1u); ShadowBuf(pc.p[5] + SZ_SHADOW * n2).r = r; }
+    }
+    if ((RT.flags & RTF_REALTIME) != 0u) nearMirrors(b);
+    SurfProps a = surfProps(b, wo), lit = a; gWalk = vec3(0); if (sssWalks(b, s, false)) { gWalk = b.sssWeight; b.sssWeight = vec3(0); lit = surfProps(b, wo); } Groups t = groupTotals(b); bool clear = (!a.lit || sqrt(a.alpha) * a.ns < 0.05 * lum(a.specular)) && lum(a.diffuse) < 0.05 && t.s > 0.0; /* mean roughness, mirrors count as 0: as in pt_shade */
+    if (F.shineSlot != NONE) filmAddNz(i, F.shineSlot, vec4(0, 0, 0, sqrt(a.alpha))); // how rough the shine is
+    if (F.normalSlot != NONE) filmAddNz(i, F.normalSlot, vec4(a.N, 0)); if (F.filmPasses != 0u) { filmAddNz(i, FS_DIFF_COL, vec4(a.diffuse * gDimA, 0)); bool refr = (getMat(s.material).flags & MAT_REFRACTS) != 0u; filmAddNz(i, FS_GLOSS_COL, vec4((refr ? 0.5 : 1.0) * gDimA * a.specular, 0)); if (refr) filmAddNz(i, FS_TRANS_COL, vec4(a.specular * 0.5 * gDimA, 0)); }
+    if (!clear) { filmAddNz(i, FS_ALBEDO, vec4(min(a.diffuse + a.specular + b.transparent, vec3(1)) * gDimA, 0)); filmAddNz(i, FS_NORMAL, vec4(a.N * gDimA, 0)); p.flags |= PS_AUX_DONE; }
+    stepWrite(i, s.inst, s.prim, s.bary, s.P); sf.P = s.P; sf.Pl = terminatorLift(s); sf.Ng = packN(s.Ng); sf.N = packN(lit.N); sf.dsLum = packHalf2x16(vec2(lum(lit.diffuse), lit.ns)); sf.inst = s.inst; sf.af = uint(saturate(lit.alpha) * 65535.0 + 0.5) | (SF_VALID | (lit.transmits ? SF_TRANSMITS : 0u) | (t.g > 0.0 ? SF_GI : 0u) | (t.s > 0.0 ? SF_SPEC : 0u) | (lit.lit ? SF_LIT : 0u)) << 16;
+    bool few = (RT.flags & RTF_GI_OFF) != 0u || (RT.flags & RTF_HALF) != 0u && (a.alpha > 0.3 || a.ns < 0.05 * lum(a.diffuse)), own = (RT.flags & RTF_GI_OFF) == 0u && !noRest && (!few || all(equal(px & 1u, uvec2(RT.frame & 1u, RT.frame >> 1 & 1u)))); if (few) sf.af |= SF_HALF << 16; bool off = lowres() && !lowLit(px, RT.frame); if (off) sf.af |= SF_OFF << 16; // half resolution lighting: rt_lowres decides
+    gb.dAlb = packE5(a.diffuse); gb.sAlb = packE5(a.specular);
+    if (pc.u[0] != 0u) bsdfStore(b, pc.p[6], i, F.width * F.height, pc.u[0], pc.p[3]);
+    // Real time: one ray cannot follow both the reflection and what lies behind the glass. Chosen by their share, a window mirrors in one pixel of 25, 25 times too bright: dots that no filter
+    // smooths (SFS_SHARP). Neighbours take turns instead. split: the share of what lies behind
+    // Clear layers of any make (glass mixed with transparency, a mirror over glass): `parts`, everything they mirror against everything seen through them, no lot between the two in any layer.
+    float split = 0.0; bool parts = false; float through[MAX_LOBES], back[MAX_LOBES]; const bool still = (RT.flags & RTF_REALTIME) == 0u || RT.denoiser == DN_OIDN3; /* Open Image Denoise wants the noise of each pixel to be its own: a lot, no turns */ if (maxc(gWalk) <= 0.0 && t.s > 0.0 && (!still || RT.mirrorLeast > 0.0)) {
+        int n = 0; bool all_ = true; for (int k = 0; k < b.count; k++) if (lobeSharp(b.lobes[k])) { n++; if ((b.lobes[k].type & LF_SINGULAR) == 0u) all_ = false; }
+        float behind = avg3(b.transparent);
+        if (n > 0 && all_) {
+            float r = 0.0, d = behind; for (int k = 0; k < b.count; k++) {
+                Lobe l = b.lobes[k]; through[k] = back[k] = 0.0; if (!lobeSharp(l)) continue; vec3 R, T; lobeFresnel(l, clamp(dot(l.N, wo), 0.0, 1.0), R, T); float w = avg3(l.weight * l.scale);
+                if ((l.type & LF_FLIP) != 0u) through[k] = w * avg3(R + T); else { through[k] = w * avg3(T); back[k] = w * avg3(R); } r += back[k]; d += through[k];
+            }
+            split = d / max(r + d, 1e-20); parts = true;
+        } else if (!still && n > 0 && behind > 0.0) split = behind / t.s;
+        if (still) { if (split <= 0.0 || split >= 1.0) split = 0.0; }
+        else { if (split < 0.005 || split > 0.995) split = 0.0; else sf.af |= SF_SPLIT << 16; if (behind > 0.0 && split == 0.0) sf.af |= SF_CLEAR << 16; }
+    }
+    // Real time: a mirror (clear coat) on top of a rougher gloss. One ray for both, drawn by lot: a thin light in the mirror was there twice as bright in one pixel and missing in the next, and the filter
+    // took what the coat shows for the light of the gloss below. Neighbours take turns here too, each with the whole light of its part; rt_pack gives them guides of their own. turn: the share of the mirror in the lot
+    float turn = 0.0; const bool mirror = mirrorTurn(ivec2(px)); if (!still && split == 0.0 && avg3(b.transparent) <= 0.0 && maxc(gWalk) <= 0.0 && t.s > 0.0) {
+        for (int k = 0; k < b.count; k++) if (lobeSharp(b.lobes[k]) && (b.lobes[k].type & LF_SINGULAR) != 0u) turn += b.lobes[k].pick;
+        turn /= t.s; if (turn < 0.005 || turn > 0.995) turn = 0.0; else sf.af |= SF_TURNS << 16;
+    }
+    // ---- the two rays ----
+    for (uint r = 0u; r < 2u; r++) {
+        bool sharp = r == 1u; if (sharp && gMute) break; if (!sharp && !own) { if (noRest) { rand3(g); rand2(g); } /* the sharp ray keeps its dimensions */ gb.fd = packC(a.diffuse); gb.fs = packC(a.specular); continue; } vec3 u; vec2 u2; if (!sharp && lowres()) { Rng gl = rngInit(px, litIndex(), F.seed, 129u); u = rand3(gl); u2 = rand2(gl); } else { u = rand3(g); u2 = rand2(g); } BsdfSample bs; GroupEval e; float share = 1.0;
+        const bool apart = sharp && split > 0.0 && parts; const vec3 clearAll = b.transparent; float picks[MAX_LOBES]; uint types[MAX_LOBES];
+        if (apart) { // this pixel's half alone, whole: rt_compose takes the mean of both
+            bool behind = ((px.x + px.y) & 1u) == 0u; share = 2.0;
+            // Stills: a lot, but not by the share of each part. A pane mirrors 1 to 4 % of the light, and what it mirrors are often the lamps: left to their share, a few rays carry it all.
+            if (still) { const float most = RT.denoiser == DN_OIDN3 ? 32.0 : 8.0, q = clamp(split, min(RT.mirrorLeast, most * split), 1.0 - min(RT.mirrorLeast, most - most * split)); /* at most 8 times its share: a weaker ray would fall to the roulette below */ behind = u.z < q; share = 1.0 / (behind ? q : 1.0 - q); u.z = clamp((behind ? u.z : u.z - q) * share, 0.0, 0.99999994); if ((RT.flags & RTF_REALTIME) != 0u) sf.af |= (behind ? SF_THROUGH : split > 0.5 ? SF_BACK : 0u) << 16; }
+            if (!behind) b.transparent = vec3(0);
+            for (int k = 0; k < b.count; k++) { picks[k] = b.lobes[k].pick; types[k] = b.lobes[k].type; if (!lobeSharp(b.lobes[k])) continue; b.lobes[k].pick = behind ? through[k] : back[k]; if ((types[k] & LF_FLIP) == 0u) b.lobes[k].type &= behind ? ~LF_R : ~LF_T; }
+        } else if (sharp && split > 0.0) { bool behind = ((px.x + px.y) & 1u) == 0u; share = 2.0 * (behind ? split : 1.0 - split); u.z = maxc(b.transparent) > 0.0 == behind ? u.z * (behind ? split : 1.0 - split) : (behind ? 1.0 - split : split) + u.z * (behind ? split : 1.0 - split); } // transparency comes first in bsdfSample, in a glass lobe the reflection
+        const bool turns = sharp && turn > 0.0; float keep[MAX_LOBES]; if (turns) for (int k = 0; k < b.count; k++) { keep[k] = b.lobes[k].pick; if (((b.lobes[k].type & LF_SINGULAR) != 0u) != mirror) b.lobes[k].pick = 0.0; }
+        const bool got = groupSample(b, wo, u, u2, t, sharp, bs, e); if (turns) for (int k = 0; k < b.count; k++) b.lobes[k].pick = keep[k];
+        if (apart) { b.transparent = clearAll; for (int k = 0; k < b.count; k++) { b.lobes[k].pick = picks[k]; b.lobes[k].type = types[k]; } }
+        if (turns && !mirror) share = 1.0 - turn; // bs.pdf counts the chance of the lot, as groupEval in rt_shade does, but the gloss had this pixel for itself
+        if (!got) continue; Path q = p;
+        if ((bs.kind & BK_SSS) != 0u) { SssRec w; if (sssStart(b, s, wo, bs.f, g, q, w)) { SssBuf(pc.p[7] + SZ_SSS * i).r = w; pb.p = q; push(CNT_SSS, pc.p[8], i); } continue; }
+        q.T = bsdfThroughput(bs) * p.T * share;
+        if ((bs.kind & BK_TRANSPARENT) != 0u) { if (F.transparentBounces == 0u) continue; q.depths += 1u << 24; q.flags |= PS_CAMERA_TRANSPARENT; if ((RT.flags & RTF_REALTIME) != 0u && avg3(b.transparent) > 0.5) q.flags &= ~PS_AUX_DONE; /* mostly what lies behind: that guides the filter */ q.tmin = h.t + max(maxc(abs(s.P)) * 1e-6, h.t * 2e-6) / max(abs(dot(s.Ng, p.D)), 0.05) + fibreExit(s.inst, s.prim, s.bary, s.Ng, p.D, s.time); }
+        else {
+            bool refl = dot(bs.wi, s.Ng) >= 0.0; uint kind = (bs.kind & BK_DIFFUSE) != 0u ? CAT_DIFFUSE : refl ? CAT_GLOSSY : CAT_TRANS; bool sing = (bs.kind & BK_SINGULAR) != 0u, last = F.maxBounces < 1u || (kind == CAT_DIFFUSE ? F.diffuseBounces : kind == CAT_GLOSSY ? F.glossyBounces : F.transmissionBounces) < 1u;
+            q.depths = 1u | 1u << (kind == CAT_DIFFUSE ? 6u : kind == CAT_GLOSSY ? 12u : 18u); uint f = (kind == CAT_DIFFUSE ? PF_DIFFUSE : PF_GLOSSY) | (refl ? PF_REFLECT : PF_TRANSMIT) | (sing ? PF_SINGULAR | PS_SINGULAR_ONLY : 0u) | kind << CAT_SHIFT | (p.flags & PS_AUX_DONE) | (getInst(s.inst).linkSets & 31u) << RECEIVER_SHIFT; if ((RT.flags & RTF_REALTIME) != 0u) { if (turns ? !mirror : !clear) f |= PS_AUX_DONE; else if (turns) f &= ~PS_AUX_DONE; } if (kind == CAT_DIFFUSE) f |= PS_DIFFUSE_SEEN;
+            q.flags = f | (last ? PS_LAST : 0u); q.pdf = sing ? 0.0 : bs.pdf; q.D = bs.wi; q.O = offsetOrigin(s.P, s.Ng, bs.wi); q.tmin = fibreExit(s.inst, s.prim, s.bary, s.Ng, bs.wi, s.time); q.width = s.coneWidth; q.spread = max(p.spread, bs.roughness * 0.25); if (!sing) q.minPdf = bs.pdf;
+        }
+        if (!finite3(q.T) || maxc(q.T) <= 0.0) continue;
+        if (sharp && ((RT.flags & RTF_REALTIME) == 0u || (q.flags & PS_SINGULAR_ONLY) == 0u)) { float k = (RT.flags & RTF_REALTIME) == 0u ? clamp(8.0 * maxc(q.T), 0.05, 1.0) : clamp(32.0 * maxc(q.T), 0.25, 1.0); if (rand1(g) >= k) continue; q.T /= k; } // Russian roulette on weak sharp rays (faint coat, glass seen at normal incidence). Real time: only the weakest, at least one in four, and none of what is seen through mirrors alone (SFS_SHARP), which no filter smooths
+        if (sharp) { pb.p = q; push(CNT_S, pc.p[2], i); } else { gb.fd = packC(e.gd / bs.pdf); gb.fs = packC(e.gs / bs.pdf); q.T = vec3(1); PathBuf(RT.rays + SZ_PATH * i).p = q; if (off) sf.af |= SF_PEND << 16; else push(CNT_G, pc.p[4], i); }
+    }
+    if (noRest) sf.af = 0u; // no light samples here, and none for the neighbours
+    gSf = sf; gGb = gb;
+}
+void main() { Bsdf b; body(b); if (gOut != NONE) { SURF(RT.surf, gOut) = gSf; GBUF(gOut) = gGb; } } // b by reference: see shadePath in pt_shade.comp. The records of the pixel are written once, wherever body returned

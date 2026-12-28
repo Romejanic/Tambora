@@ -1,0 +1,24 @@
+#version 460
+// Tier 0 subsurface scattering: the diffuse light of the front layer, blurred over the surface with the Burley profile of each colour channel.
+// Samples lie on a disk in the tangent plane and are weighted by their real distance; pixels of other objects are skipped, so light never crosses an object border.
+// p[0] hits ; p[1] colour (in/out) ; p[2] T0Sss
+#include "lib/screen.glsl"
+#include "lib/sss.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer RecRef { T0Sss r; };
+T0Sss rec(ivec2 p) { return RecRef(pc.p[2] + 48ul * uint64_t(p.y * int(F.width) + p.x)).r; }
+vec3 perArea(float r, vec3 d) { return burleyDisk(r, d) / max(r, 1e-9); }
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= int(F.width) || px.y >= int(F.height)) return; uint i = px.y * F.width + px.x; T0Sss c = rec(px); if (c.inst == 0u || maxc(c.weight) <= 0.0) return;
+    HitRec h = hitAt(pc.p[0], px); vec3 E = c.E, P = pixelToWorld(px, h.t), d = max(c.d, vec3(0)); float pw = viewDepth(px, h.t) * F.pixelSpread; if (F.cam.type == CAM_ORTHO) pw = F.pixelSpread;
+    if (maxc(d) * 3.0 > pw) { // mean radius of the profile above one pixel
+        vec3 T, B, sum = vec3(0), ws = vec3(0); basis(unpackN(c.N), T, B); float phase = fract(ign(vec2(px)) + 0.61803398875 * float(F.sampleIndex)); const uint n = 27u;
+        for (uint k = 0u; k < n; k++) { // every third sample follows the profile of one channel ; all channels use all samples
+            float dc = d[k % 3u]; if (dc <= 0.0) continue; float r = burleyRadius((float(k / 3u) + phase) / float(n / 3u)) * dc, a = 2.39996323 * float(k) + phase * TWO_PI; vec3 q = worldToPixel(P + (T * cos(a) + B * sin(a)) * r); ivec2 s = ivec2(floor(q.xy));
+            if (s.x < 0 || s.y < 0 || s.x >= int(F.width) || s.y >= int(F.height)) continue; T0Sss o = rec(s); if (o.inst != c.inst) continue;
+            float rr = s == px ? r : max(length(pixelToWorld(s, hitAt(pc.p[0], s).t) - P), 0.25 * pw); vec3 pa = perArea(r, d); float pdf = pa.x + pa.y + pa.z; vec3 w = perArea(rr, d) / max(pdf, 1e-20); sum += w * o.E; ws += w;
+        }
+        E = mix(c.E, sum / max(ws, vec3(1e-12)), greaterThan(ws, vec3(1e-9)));
+    }
+    vec3 L = c.weight * E; if (!finite3(L)) return; RwV4 C = RwV4(pc.p[1] + 16ul * i); C.v.rgb += L; filmLight(i, FS_DIFF_DIR, L);
+}

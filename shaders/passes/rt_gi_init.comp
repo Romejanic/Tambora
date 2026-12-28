@@ -1,0 +1,24 @@
+#version 460
+// Initial indirect reservoir of every pixel: one sample, W = 1 / density in area measure at x2
+// u[0] = 1 (tier 1): pixels without a ray of their own take the sample of the pixel in their 2 x 2 block that had one, or ask the cache where that shows another surface
+#include "lib/rt_cache.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; ResGI r = ResGI(vec3(0), 0u, uvec2(0), 0.0, 0.0, NONE, 0u); Surf s = SURF(RT.surf, i);
+    if (pc.u[0] != 0u) {
+        uvec2 o = uvec2(RT.frame & 1u, RT.frame >> 1 & 1u), q = (px & ~1u) + o; if ((surfFlags(s) & (SF_HALF | SF_GI)) != (SF_HALF | SF_GI) || q == px) return;
+        if (q.x < F.width && q.y < F.height) { uint j = q.y * F.width + q.x; Surf t = SURF(RT.surf, j); if ((surfFlags(t) & SF_HALF) != 0u && pairOk(s, t)) { r = GI(RT.gi, j); if (r.W > 0.0 && !reconnectable(s, -GBUF(i).D, r)) r.W = 0.0; GI(RT.gi, i) = r; return; } }
+        Rng g = rngInit(px, F.sampleIndex, F.seed, 720u); vec3 B; if (cacheRead(s.P, unpackN(s.Ng), rand2(g), B)) { X2R(i).kind = X2_TAIL; X2R(i).Ls = packC(clampContribution(B, true)); } return;
+    }
+    if ((surfFlags(s) & SF_GI) != 0u) {
+        r.c = 1.0; X2 x = X2R(i); vec3 tail = (RT.flags & RTF_TAIL) != 0u ? tailLight(i, 0u) : vec3(0);
+        if (x.kind == X2_TAIL) X2R(i).Ls = packC(tail); // nothing to reuse: the pixel keeps the light of its own path
+        else if (x.kind == X2_SURFACE) {
+            vec3 Lo; if ((RT.flags & RTF_REALTIME) != 0u) { Rng g = rngInit(px, F.sampleIndex, F.seed, 710u); vec3 B; if ((RT.flags & RTF_NOCACHE) != 0u || !cacheRead(x.P, unpackN(x.n), rand2(g), B)) B = x.Td != uvec2(0) ? tail : vec3(0); Lo = clampContribution(unpackC(x.Ld) + unpackC(x.Ls) + unpackE5(x.pad) * B, true); x.Ls = uvec2(0); X2R(i).Ls = uvec2(0); }
+            else { Lo = unpackC(x.Ld) + unpackC(x.Td) * tail; X2R(i).Ls = packC(unpackC(x.Ls) + unpackC(x.Ts) * tail); }
+             r.x2 = x.P; r.n2 = x.n; r.inst2 = x.inst; r.Lo = packC(Lo);
+            vec3 wi; float d, G = geomX2(s.P, r, wi, d), pdf = x.pdf * G; r.W = lum(Lo) > 0.0 && pdf > 0.0 ? 1.0 / pdf : 0.0; if (!finite1(r.W)) r.W = 0.0; if (r.W == 0.0) X2R(i).Ls = packC(unpackC(X2R(i).Ls) + Lo); // edge-on x2: keep the light without reuse
+        }
+    }
+    GI(RT.gi, i) = r;
+}

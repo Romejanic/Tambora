@@ -1,0 +1,70 @@
+#version 460
+// VARIANT BOXES -DBOXES=1
+// VARIANT FBOXES -DFBOXES=1
+// VARIANT FIBRE -DFIBRE=1
+// Tier 0: which triangle clusters does each shadow tile draw? Out go those outside the tile, those behind every visible receiver, and those that lie between the texel centres.
+#include "lib/shadow_cull.glsl"
+#ifdef BOXES // bounds of a mesh's clusters: p[1] boxes ; u[0] mesh ; u[1] first box ; u[2] clusters ; u[3] triangles per cluster ; p[2] common index buffer ; u[4] first triangle there
+// p[3], p[4]: positions at shutter open and close of a deforming mesh (the raster sees a mix of them, mesh_live.comp), else 0
+layout(local_size_x = 32) in;
+void main() {
+    uint c = gl_GlobalInvocationID.x; if (c >= pc.u[2]) return; Mesh m = getMesh(pc.u[0]); ClusterBox b; b.lo = vec3(3.4e38); b.hi = -b.lo;
+    for (uint k = 3u * c * pc.u[3], e = min(k + 3u * pc.u[3], 3u * m.triCount); k < e; k++) { uint v = U32(m.idx + 4ul * k).v; RwU32(pc.p[2] + 4ul * (3u * pc.u[4] + k)).v = v; for (uint j = 0u; j < (pc.p[3] != 0ul ? 2u : 1u); j++) { vec3 p = V3((pc.p[3] != 0ul ? pc.p[3 + j] : m.pos) + 12ul * v).v; if (finite3(p)) { b.lo = min(b.lo, p); b.hi = max(b.hi, p); } } }
+    BoxRef(pc.p[1] + 24ul * (pc.u[1] + c)).b = b;
+}
+#elif defined(FBOXES) // bounds of runs of strand segments: p[1] boxes ; u[0] mesh ; u[1] first box ; u[2] runs ; u[3] segments per run ; radii widened for tubes
+layout(local_size_x = 32) in;
+void main() {
+    uint c = gl_GlobalInvocationID.x; if (c >= pc.u[2]) return; Mesh m = getMesh(pc.u[0]); ClusterBox b; b.lo = vec3(3.4e38); b.hi = -b.lo; float f = max(m.curveKappa, 1.0) * 1.001;
+    for (uint k = c * pc.u[3], e = min(k + pc.u[3], m.triCount); k < e; k++) { uint i = U32(m.idx + 12ul * k).v; for (uint j = 0u; j < 2u; j++) { vec3 p = V3(m.pos + 12ul * (i + j)).v; float r = abs(F32(m.curve + 20ul * (i + j)).v) * f; if (finite3(p) && r < 3.4e38) { b.lo = min(b.lo, p - r); b.hi = max(b.hi, p + r); } } }
+    BoxRef(pc.p[1] + 24ul * (pc.u[1] + c)).b = b;
+}
+#else // p[0] chunks ; p[1] boxes ; p[2] receiver masks ; p[3] commands ; p[4] counts ; u[0] first chunk ; u[1] commands per tile ; u[2] of those opaque ; u[3] filter reach in mask cells. x: chunk, y: tile
+// u[4] occlusion phase: 0 none, 1 occluders only, 2 the rest against p[5] (shadow_hzb.comp, u[6] words per view) ; u[5] levels | occluder size in texels << 8 ; u[7] texels per view side
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer HzbRef { float v; };
+#ifndef HZB_SPAN
+#define HZB_SPAN 4 // cells per side read at most: the level is the finest where the cluster spans this many
+#endif
+struct Cmd { uint count, instances, first, a, b; }; // indexed: a vertex offset, b instance ; with a fragment test: a instance
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer CmdRef { Cmd c; };
+void main() {
+    uint tile = gl_WorkGroupID.y, k = gl_LocalInvocationID.x; ShadowChunk c = ChunkRef(pc.p[0] + 28ul * (pc.u[0] + gl_WorkGroupID.x)).c; uint first = k * c.perCluster; if (first >= c.tris) return;
+    ShadowTile t = tileAt(tile); ClusterBox b = BoxRef(pc.p[1] + 24ul * (c.box + k)).b; if (b.lo.x > b.hi.x) return; Affine M = getInst(c.inst).toWorld;
+    vec3 ctr = xfPoint(t.view, xfPoint(M, 0.5 * (b.lo + b.hi))), h = 0.5 * (b.hi - b.lo), ex = abs(xfVec(t.view, vec3(M.r0.x, M.r1.x, M.r2.x))) * h.x + abs(xfVec(t.view, vec3(M.r0.y, M.r1.y, M.r2.y))) * h.y + abs(xfVec(t.view, vec3(M.r0.z, M.r1.z, M.r2.z))) * h.z;
+#ifdef FIBRE
+    ex += t.texelWorld * (t.kind == 0u ? max(-ctr.z + ex.z, t.nearZ) * 1.01 : 1.0) + 1e-6; // strands thinner than a texel are drawn half a texel wide (curve.vert)
+#endif
+    float d0 = -ctr.z - ex.z, d1 = -ctr.z + ex.z; if (d1 < t.nearZ || (t.kind != 0u && d0 > t.farZ)) return; /* perspective views have no far plane */ vec2 lo = ctr.xy - ex.xy, hi = ctr.xy + ex.xy;
+    if (t.kind == 0u) { float n = max(d0, t.nearZ); lo = min(lo / n, lo / d1); hi = max(hi / n, hi / d1); } // x/d is extreme at one end of the depth range
+    lo = lo * t.proj.xy * 0.5 + 0.5; hi = hi * t.proj.xy * 0.5 + 0.5; if (any(greaterThan(lo, vec2(1))) || any(lessThan(hi, vec2(0)))) return;
+    float res = 2.0 / (t.texelWorld * t.proj.x); if (any(equal(ceil(lo * res - 0.51), ceil(hi * res - 0.49)))) return; // no size limit: the clusters of a dense mesh are all tiny and still make a solid shadow
+    int reach = int(pc.u[3]); ivec2 a = clamp(ivec2(floor(clamp(lo, vec2(0), vec2(1)) * float(RECV_N))) - reach, ivec2(0), ivec2(RECV_N - 1u)), e = clamp(ivec2(floor(clamp(hi, vec2(0), vec2(1)) * float(RECV_N))) + reach, ivec2(0), ivec2(RECV_N - 1u));
+    uint l = 0u; while (l < 5u && any(greaterThan((e >> l) - (a >> l), ivec2(1)))) l++; uint m = 0u;
+    for (uint q = 0u; q < 4u; q++) m = max(m, MaskRef(recvCell(pc.p[2], tile, l, uvec2(q & 1u, q >> 1u) * uvec2((e >> l) - (a >> l)) + uvec2(a >> l))).v);
+    if (m == 0u) return; float far = uintBitsToFloat(m); if (d0 > far * 1.01 + 8.0 * t.texelWorld * (t.kind == 0u ? far : 1.0)) return;
+    if (pc.u[4] != 0u) { // occlusion inside the view (shadows.cpp): phase 1 large opaque clusters, phase 2 the others that are not wholly behind them
+        int R = int(pc.u[7]); vec2 a = clamp(lo, vec2(0), vec2(1)) * float(R), e = clamp(hi, vec2(0), vec2(1)) * float(R);
+#ifdef FIBRE
+        const bool big = false; // strands are never occluders
+#else
+        bool big = c.alpha == 0u && (e.x - a.x) * (e.y - a.y) >= float(pc.u[5] >> 8u);
+#endif
+        if ((pc.u[4] == 1u) != big) return;
+        if (pc.u[4] == 2u) { // the texels the cluster can cover, with one to spare, in cells of the finest level where they span at most HZB_SPAN per side
+            ivec2 r0 = max(ivec2(floor(a)) - 1, ivec2(0)) >> 2, r1 = min(ivec2(floor(e)) + 1, ivec2(R - 1)) >> 2; uint off = 0u, n = (uint(R) + 3u) / 4u;
+            for (uint l = 1u; l < (pc.u[5] & 255u) && any(greaterThan(r1 - r0, ivec2(HZB_SPAN - 1))); l++) { off += n * n; n = (n + 1u) / 2u; r0 >>= 1; r1 >>= 1; }
+            uint64_t base = pc.p[5] + 4ul * (uint64_t(tile) * pc.u[6] + off); float z = 3.4e38;
+            for (int y = r0.y; y <= r1.y; y++) for (int x = r0.x; x <= r1.x; x++) z = min(z, HzbRef(base + 4ul * uint(y * int(n) + x)).v);
+            float near = t.kind == 0u ? t.nearZ / max(d0, t.nearZ) : (t.farZ - d0) / (t.farZ - t.nearZ); // the largest depth the cluster can store
+            if (near * 1.0001 + 1e-5 < z) return; // wholly behind what is drawn: it cannot change the map
+        }
+    }
+#ifdef FIBRE // p[6]: this mesh's slot | slots << 32 ; p[7] vertices per segment ; u[2] first command of this slot in a tile's run ; c.index: entry of the remap table
+    uint slot = uint(pc.p[6]), vs = uint(pc.p[7]), segs = min(c.perCluster, c.tris - first), at = atomicAdd(RwU32(pc.p[4] + 4ul * (uint(pc.p[6] >> 32) * tile + slot)).v, 1u);
+    CmdRef(pc.p[3] + 20ul * (uint64_t(tile) * pc.u[1] + pc.u[2] + at)).c = Cmd(segs * vs, 1u, (c.firstTri + first) * vs, c.index, 0u); return;
+#endif
+    uint n = atomicAdd(RwU32(pc.p[4] + 4ul * (2u * tile + c.alpha)).v, 1u);
+    uint tris = min(c.perCluster, c.tris - first); CmdRef(pc.p[3] + 20ul * (uint64_t(tile) * pc.u[1] + (c.alpha != 0u ? pc.u[2] : 0u) + n)).c = c.alpha != 0u ? Cmd(3u * tris, 1u, 3u * (c.firstTri + first), c.inst, 0u) : Cmd(3u * tris, 1u, 3u * (c.index + first), 0u, c.inst);
+}
+#endif

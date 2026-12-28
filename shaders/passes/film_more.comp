@@ -1,0 +1,63 @@
+#version 460
+// Denoise Over Time: which pixels of a frame need more than its few samples (Renderer::more, src/render/gather.cpp). The denoiser lives on the frames before, and has nothing to go by where
+// a surface comes into view (a cut, a quick pan, something that moves away) or where the light is another one than a frame ago (a lamp goes on, a cloud, a shadow that passes).
+// Both frames are looked at with the same number of samples, so that what a sample count does to the picture is in both.
+// u[0] 0: per tile of 16 x 16 pixels, how far the light is from that of the frame before, and each pixel's light and whether it is new -> p[3], p[4] ; 1: how many samples each pixel is to get -> F.adapt (AdaptPx.half_: x the number, y how much it needs them), counted in p[5] ; 2: pixels that have theirs stop, the others are counted in p[5]
+// p[0] records of the frame before (film_gather.comp), p[1] of this one, p[2] light of the frame before (Half4: rgb, a 1: new), p[3] of this one, p[4] tiles, p[5] counters. u[1] samples taken, u[2] 1: nothing to compare with, u[3] most samples, u[4], u[5] change of the light that asks for more, and for the most (floats), u[6] certainty, in standard errors (float)
+#include "lib/common.glsl"
+#include "lib/camera.glsl"
+#include "lib/adaptive.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+struct GatherPx { vec4 light, place, facing, now; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer GatherRef { GatherPx g; };
+layout(buffer_reference, scalar, buffer_reference_align = 8) buffer Half4Ref { uvec2 v; };
+struct Tile { vec3 d; float n; vec3 dd; float fresh; vec3 m; float all; }; // sums over the pixels that can be compared: difference, its square, mean of both ; n of them ; pixels in view for the first time ; pixels with a surface
+layout(buffer_reference, scalar, buffer_reference_align = 16) buffer TileRef { Tile t; };
+shared vec4 gD[256]; shared vec3 gM[256];
+vec4 half4(uint64_t at) { const uvec2 v = Half4Ref(at).v; return vec4(unpackHalf2x16(v.x), unpackHalf2x16(v.y)); }
+bool inside(ivec2 p) { return all(lessThan(uvec2(p), uvec2(F.width, F.height))); }
+uint indexOf(ivec2 p) { return uint(p.y) * F.width + uint(p.x); }
+bool facing0(uint i) { return V4(pc.p[1] + 64ul * i + 32ul).v.w > 0.0; }
+void count(uint k) { atomicAdd(RwU32(pc.p[5] + 4ul * k).v, 1u); }
+const uint64_t SZ_TILE = 48ul;
+void compare(ivec2 px) {
+    const uint l = gl_LocalInvocationIndex; gD[l] = vec4(0); gM[l] = vec3(0);
+    if (inside(px)) {
+        const uint i = indexOf(px); const GatherPx r = GatherRef(pc.p[1] + 64ul * i).g; vec3 x = max(r.now.rgb, vec3(0)) * F.exposure; x = x / (1.0 + x); // as a screen rolls off: a firefly does not count for more than a bright spot
+        float fresh = 0.0; if (r.facing.w > 0.0) {
+            const bool glass = r.light.w > 1.5; fresh = 1.0; const vec3 P = r.light.xyz; const uint inst = floatBitsToUint(r.place.w); const vec4 c = camProject(P, F.worldToCamPrev, F.cam.frustumPrev, vec2(0)); const float zp = -xfPoint(F.worldToCamPrev, P).z;
+            if (pc.u[2] == 0u && r.light.w > 0.0 && zp > 0.0 && c.w > 0.0) {
+                const vec2 q = (c.xy / c.w * 0.5 + 0.5) * vec2(F.width, F.height) - 0.5; const ivec2 b = ivec2(floor(q)); const vec2 f = q - vec2(b); vec3 sum = vec3(0); float ws = 0.0;
+                for (int k = 0; k < 4; k++) {
+                    const ivec2 o = ivec2(k & 1, k >> 1), at = b + o; if (!inside(at)) continue; const uint j = indexOf(at); const vec4 place = V4(pc.p[0] + 64ul * j + 16ul).v, facing = V4(pc.p[0] + 64ul * j + 32ul).v;
+                    if (facing.w <= 0.0 || floatBitsToUint(place.w) != inst || abs(dot(facing.xyz, P - place.xyz)) > 0.01 * zp) continue;
+                    const vec2 t = mix(1.0 - f, f, vec2(o)); const float w = max(t.x * t.y, 1e-3); sum += w * half4(pc.p[2] + 8ul * j).rgb; ws += w;
+                }
+                if (ws > 0.0) { fresh = 0.0; if (!glass) { const vec3 was = sum / ws; gD[l] = vec4(x - was, 1); gM[l] = 0.5 * (x + was); } } // what shows through glass moves on its own
+            }
+        }
+        Half4Ref(pc.p[3] + 8ul * i).v = uvec2(packHalf2x16(x.xy), packHalf2x16(vec2(x.z, fresh))); if (gD[l].w == 0.0) gD[l].w = r.facing.w > 0.0 ? -1.0 - fresh : 0.0;
+    }
+    barrier(); if (l != 0u) return; Tile t; t.d = t.dd = t.m = vec3(0); t.n = t.fresh = t.all = 0.0;
+    for (uint k = 0u; k < 256u; k++) { const vec4 d = gD[k]; if (d.w > 0.0) { t.d += d.rgb; t.dd += d.rgb * d.rgb; t.m += gM[k]; t.n++; } else if (d.w < -1.5) t.fresh++; if (d.w != 0.0) t.all++; }
+    TileRef(pc.p[4] + SZ_TILE * uint(gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x)).t = t;
+}
+void main() {
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (pc.u[0] == 0u) { compare(px); return; }
+    if (!inside(px)) return; const uint i = indexOf(px); AdaptRef a = AdaptRef(F.adapt + SZ_ADAPT * i);
+    if (pc.u[0] == 2u) { if (a.a.count != 0u) return; if (a.a.half_.x <= float(pc.u[1])) a.a.count = pc.u[1]; else count(0u); return; }
+    // Other light: judged over 3 x 3 tiles, the near ones for more
+    const vec2 g = (vec2(px) + 0.5) / 16.0 - 0.5; const ivec2 c = ivec2(gl_WorkGroupID.xy), size = ivec2(gl_NumWorkGroups.xy); vec3 d = vec3(0), dd = vec3(0), m = vec3(0); float n = 0.0, n2 = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        const ivec2 q = c + ivec2(x, y); if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue; const vec2 e = max(1.0 - abs(vec2(q) - g) / 1.5, vec2(0)); const float w = e.x * e.y; const Tile t = TileRef(pc.p[4] + SZ_TILE * uint(q.y * size.x + q.x)).t;
+        d += w * t.d; dd += w * t.dd; m += w * t.m; n += w * t.n; n2 += w * w * t.n;
+    }
+    float need = 0.0; if (n > 16.0) {
+        d /= n; m /= n; const vec3 var = max(dd / n - d * d, vec3(0)); const vec3 se = sqrt(var * n2) / n + 1e-4, far = abs(d) / (m + 0.02), sure = smoothstep(vec3(1.0), vec3(1.5), abs(d) / (uintBitsToFloat(pc.u[6]) * se)); const vec3 v = smoothstep(vec3(uintBitsToFloat(pc.u[4])), vec3(uintBitsToFloat(pc.u[5])), far) * sure;
+        need = max(v.r, max(v.g, v.b));
+    }
+    // New in view: areas, not the rims of leaves, which come and go in every frame
+    float fresh = 0.0, all = 0.0; for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) { const ivec2 q = px + ivec2(x, y); if (inside(q)) { fresh += half4(pc.p[3] + 8ul * indexOf(q)).a; all++; } }
+    const float seen = smoothstep(0.3, 0.6, fresh / all); if (fresh > 0.0 && half4(pc.p[3] + 8ul * i).a > 0.5) count(2u); if (need > 0.0) count(3u);
+    need = max(need, seen); const float least = float(pc.u[1]), most = float(pc.u[3]); a.a.half_ = vec4(need > 0.0 ? need < 0.5 ? min(2.0 * least, most) : most : least, need, seen, 0); a.a.count = 0u; if (need > 0.0) count(need < 0.5 ? 4u : 5u); if (facing0(i)) count(1u);
+}

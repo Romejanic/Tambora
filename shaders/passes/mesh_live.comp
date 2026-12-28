@@ -1,0 +1,28 @@
+#version 460
+// VARIANT NORMALS -DNORMALS=1
+// Geometry of moving meshes at one shutter time. p[0] positions at shutter open, p[1] at close, p[2] positions out ; f(u[0]) time, u[1] count, u[2] offset.
+// NORMALS, once per triangle: p[0] positions, p[1] indices, p[2] corner normals as uploaded, p[3] corner normals out, p[4] adjacency (vertCount + 1 offsets, then corner ids), p[5] triangle flags ; u[1] triangles, u[2] offset, u[3] vertices
+#include "lib/common.glsl"
+layout(local_size_x = 64) in;
+#ifdef NORMALS
+vec3 P(uint v) { return V3(pc.p[0] + 12ul * v).v; }
+uint idx(uint c) { return U32(pc.p[1] + 4ul * c).v; }
+vec3 faceNormal(uint t) { vec3 a = P(idx(t * 3u)); return cross(P(idx(t * 3u + 1u)) - a, P(idx(t * 3u + 2u)) - a); }
+#endif
+void main() {
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 65536u; if (i >= pc.u[1]) return;
+#ifdef NORMALS
+    vec3 fn = faceNormal(i); uint flat_ = packN(safeNormalize(fn, vec3(0, 0, 1)));
+    if (((U32(pc.p[5] + 4ul * i).v >> 16) & 1u) == 0u) { for (uint k = 0u; k < 3u; k++) RwU32(pc.p[3] + 4ul * (i * 3u + k)).v = flat_; return; }
+    for (uint k = 0u; k < 3u; k++) { // corners that shared a normal at upload share one again: angle weighted over their faces, as Blender does
+        uint v = idx(i * 3u + k), n0 = U32(pc.p[2] + 4ul * (i * 3u + k)).v, a = U32(pc.p[4] + 4ul * v).v, b = U32(pc.p[4] + 4ul * (v + 1u)).v, stride = max((b - a) / 256u, 1u); vec3 N = vec3(0), p = P(v);
+        for (uint q = a, n = 0u; q < b && n < 512u; q += stride, n++) {
+            uint c = U32(pc.p[4] + 4ul * (pc.u[3] + 1u + q)).v, t = c / 3u; if (U32(pc.p[2] + 4ul * c).v != n0 || ((U32(pc.p[5] + 4ul * t).v >> 16) & 1u) == 0u) continue;
+            vec3 g = faceNormal(t), e1 = P(idx(t * 3u + (c + 1u - t * 3u) % 3u)) - p, e2 = P(idx(t * 3u + (c + 2u - t * 3u) % 3u)) - p; float l = dot(g, g), d = sqrt(dot(e1, e1) * dot(e2, e2)); if (l > 0.0 && d > 0.0) N += g * (inversesqrt(l) * acos(clamp(dot(e1, e2) / d, -1.0, 1.0)));
+        }
+        RwU32(pc.p[3] + 4ul * (i * 3u + k)).v = dot(N, N) > 1e-20 ? packN(normalize(N)) : flat_;
+    }
+#else
+    RwV3(pc.p[2] + 12ul * i).v = mix(V3(pc.p[0] + 12ul * i).v, V3(pc.p[1] + 12ul * i).v, uintBitsToFloat(pc.u[0]));
+#endif
+}

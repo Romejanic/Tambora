@@ -1,0 +1,16 @@
+#version 460
+// G rays of tiers 1 and 2 that meet a medium which absorbs or scatters: the whole rest of the path goes to the tail, which starts with this very ray (X2_TAIL).
+// Rays that meet none keep their reusable second vertex.
+#define VOL_WALK 1
+#include "lib/common.glsl"
+#include "lib/volume.glsl"
+#include "lib/path.glsl"
+#include "lib/reservoir.glsl"
+layout(local_size_x = 64) in;
+const uint CNT_TAIL = 11u;
+void main() { // p[0] hits, p[1] G rays, p[2] queue, p[3] counters, p[4] tail paths, p[5] tail queue, p[6] media stacks
+    if (QUEUE_INDEX >= U32(pc.p[3] + 4ul * CNT_CUR).v) return; uint i = U32(pc.p[2] + 4ul * QUEUE_INDEX).v; Path p = PathBuf(pc.p[1] + SZ_PATH * i).p; HitBuf hb = HitBuf(pc.p[0] + SZ_HIT * i); HitRec h = hb.h; if (!finite3(p.O) || !finite3(p.D)) return;
+    stLoad(pc.p[6] + SZ_STACK * i); float t = p.tmin, tB = h.inst == NONE ? T_INF : h.t; walkInit(p.O, p.D, t, h.inst == NONE ? T_INF : tB - 2.0 * volEps(p.O + p.D * tB) - tB * 1e-6); bool meets = false;
+    for (uint it = 0u; it < 256u; it++) { float tn; uint e; bool enter, more = walkNext(tn, e, enter); if (!more) tn = tB; tn = clamp(tn, t, tB); if (tn > t && gN > 0u) { meets = true; break; } t = tn; if (!more) break; if (e != NONE) stCross(e, enter); }
+    if (!meets) return; hb.h.inst = HIT_SCATTERED; p.flags |= PS_AUX_DONE; X2R(i).kind = X2_TAIL; PathBuf(pc.p[4] + SZ_PATH * i).p = p; uint n = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_TAIL).v, 1u); RwU32(pc.p[5] + 4ul * n).v = i;
+}

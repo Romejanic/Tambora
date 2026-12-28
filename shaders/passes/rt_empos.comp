@@ -1,0 +1,10 @@
+#version 460
+// World positions of the emissive triangles at the shutter time of this sample. Light candidates, reuse and shading look each one up dozens of times per pixel.
+#include "lib/surface.glsl"
+#include "lib/lights.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer RwTri { vec3 a, b, c; };
+void main() { // p[0] positions ; u[0] triangles
+    uint i = gl_GlobalInvocationID.x; if (i >= pc.u[0]) return; EmTri t = getEmTri(i); if (!(maxc(t.Le) > 0.0)) return;
+    vec3 a, b, c; emitterLive(t, a, b, c); RwTri w = RwTri(pc.p[0] + 36ul * uint64_t(i)); w.a = a; w.b = b; w.c = c;
+}

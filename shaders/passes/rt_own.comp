@@ -1,0 +1,34 @@
+#version 460
+// Own denoiser, used only when no NRD library is found: temporal accumulation with variance, then an edge-avoiding a-trous blur (after Schied et al. 2017, SVGF).
+// u[0] pass: 0 accumulate, 1.. blur with step 2^(pass-1) ; u[1] last pass: writes the images ; p[0] history in, p[1] history out, p[2] light in, p[3] light out
+#include "lib/reservoir.glsl"
+#include "lib/rt_images.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+struct Hist { vec4 D, L; vec2 m; }; // a: frames ; m: mean squared luminance
+struct Lit { vec4 D, L; };          // a: variance of the luminance
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer HistRef { Hist v; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer LitRef { Lit v; };
+ivec2 lim(ivec2 c) { return clamp(c, ivec2(0), ivec2(F.width, F.height) - 1); } uint idx(ivec2 c) { return uint(c.y) * F.width + uint(c.x); }
+bool otherSide(Surf s, ivec2 c, Surf t, ivec2 p) { return (surfFlags(s) & surfFlags(t) & (SF_SPLIT | SF_TURNS)) != 0u && ((c.x + c.y + p.x + p.y) & 1) != 0; } // clear glass: one pixel shows what lies behind it, the next one what it mirrors ; clear coat: the surface, and what it mirrors (rt_gbuf)
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; ivec2 c = ivec2(px); uint i = idx(c); Surf s = SURF(RT.surf, i); vec3 N = unpackN(s.N); bool ok = (surfFlags(s) & SF_VALID) != 0u;
+    if (pc.u[0] == 0u) {
+        vec4 D = imageLoad(uImg[RT.imgDiff], c), L = imageLoad(uImg[RT.imgSpec], c), mv = imageLoad(uImg[RT.imgMv], c); Hist h = Hist(vec4(D.rgb, 1), vec4(L.rgb, 1), vec2(sqr(lum(D.rgb)), sqr(lum(L.rgb))));
+        if (RT.age > 0u && ok) {
+            vec2 q = vec2(px) + F.jitter - RT.jitterPrev + mv.xy * vec2(F.width, F.height); ivec2 b = ivec2(floor(q)); vec2 f = q - vec2(b); Hist a = Hist(vec4(0), vec4(0), vec2(0)); float W = 0.0; float z = imageLoad(uImg[RT.imgZ], c).x + mv.z;
+            for (int k = 0; k < 4; k++) { ivec2 p = b + ivec2(k & 1, k >> 1); if (p != lim(p)) continue; Surf t = SURF(RT.surfPrev, idx(p)); float tz = -xfPoint(F.worldToCamPrev, t.P).z; if ((surfFlags(t) & SF_VALID) == 0u || otherSide(s, c, t, p) || t.inst != s.inst && dot(unpackN(t.N), N) < 0.9 || abs(tz + z) > 0.02 * abs(z)) continue; float w = ((k & 1) == 0 ? 1.0 - f.x : f.x) * ((k >> 1) == 0 ? 1.0 - f.y : f.y); Hist v = HistRef(pc.p[0] + 40ul * uint64_t(idx(p))).v; a.D += v.D * w; a.L += v.L * w; a.m += v.m * w; W += w; }
+            if (W > 0.05) { a.D /= W; a.L /= W; a.m /= W; float n = min(a.D.a, 30.0) * ((RT.flags & RTF_CHANGED) != 0u ? imageLoad(uImg[RT.imgConf], c).x : 1.0), w = 1.0 / (n + 1.0); h.D = vec4(mix(a.D.rgb, D.rgb, w), n + 1.0); h.L = vec4(mix(a.L.rgb, L.rgb, w), n + 1.0); h.m = mix(a.m, h.m, w); }
+        }
+        HistRef(pc.p[1] + 40ul * uint64_t(i)).v = h; vec2 var = max(h.m - vec2(sqr(lum(h.D.rgb)), sqr(lum(h.L.rgb))), vec2(0)) / max(h.D.a, 1.0); if (h.D.a < 4.0) var = max(var, 0.5 * h.m); LitRef(pc.p[3] + 32ul * uint64_t(i)).v = Lit(vec4(h.D.rgb, var.x), vec4(h.L.rgb, var.y)); return;
+    }
+    Lit v = LitRef(pc.p[2] + 32ul * uint64_t(i)).v; if (ok) {
+        int st = 1 << (pc.u[0] - 1u); vec4 sD = vec4(0), sL = vec4(0); float wD = 0.0, wL = 0.0, lD = lum(v.D.rgb), lL = lum(v.L.rgb); const float K[3] = float[3](0.375, 0.25, 0.0625); float al = surfAlpha(s), nl = mix(256.0, 32.0, saturate(al * 2.0));
+        for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+            ivec2 p = c + ivec2(x, y) * st; if (p != lim(p)) continue; Surf t = SURF(RT.surf, idx(p)); if ((surfFlags(t) & SF_VALID) == 0u || otherSide(s, c, t, p)) continue; Lit q = LitRef(pc.p[2] + 32ul * uint64_t(idx(p))).v; float nn = max(dot(N, unpackN(t.N)), 0.0), g = K[abs(x)] * K[abs(y)] * exp(-abs(dot(unpackN(s.Ng), t.P - s.P)) / (0.004 * s.t));
+            float a = g * pow(nn, 32.0) * exp(-abs(lum(q.D.rgb) - lD) / (4.0 * sqrt(v.D.a) + 1e-6)), b = g * pow(nn, nl) * exp(-abs(lum(q.L.rgb) - lL) / (4.0 * sqrt(v.L.a) + 1e-6)) * exp(-abs(surfAlpha(t) - al) * 20.0);
+            sD += vec4(q.D.rgb * a, q.D.a * a * a); sL += vec4(q.L.rgb * b, q.L.a * b * b); wD += a; wL += b;
+        }
+        if (wD > 0.0) v.D = vec4(sD.rgb / wD, sD.a / (wD * wD)); if (wL > 0.0 && al > 0.01) v.L = vec4(sL.rgb / wL, sL.a / (wL * wL));
+    }
+    LitRef(pc.p[3] + 32ul * uint64_t(i)).v = v; if (pc.u[1] != 0u) { imageStore(uImg[RT.imgODiff], c, vec4(v.D.rgb, 0)); imageStore(uImg[RT.imgOSpec], c, vec4(v.L.rgb, 0)); }
+}

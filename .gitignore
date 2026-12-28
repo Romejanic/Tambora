@@ -1,0 +1,12 @@
+/build*/
+/site_out/
+/dist/
+__pycache__/
+*.pyc
+*.spv
+/tests/out/
+/.cache/
+*.exr.tmp
+.cache
+.ipynb_checkpoints/
+/tests/results/

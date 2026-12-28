@@ -1,0 +1,28 @@
+#version 460
+// Tables of the media. u[0] 0: coefficients of every homogeneous medium ; 1: extinction bounds of medium u[1], one cell per invocation.
+// Grid driven media are evaluated at every voxel centre a cell can see through the linear filter; procedural ones at a 5^3 lattice with jitter.
+// p[0] VolumeInst[] (writable) ; p[1] VolumeCell[] of the medium (occupancy already set by the host) ; u[2..4] first cell of the batch (z), index of the reference grid or ~0, margin scale as float bits
+#define VOL_EVAL 1
+#include "lib/common.glsl"
+#include "lib/volume.glsl"
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer CellRef { VolumeCell c; };
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+void main() {
+    uint e = pc.u[1]; uvec3 c = gl_GlobalInvocationID + uvec3(0, 0, pc.u[2]); bool coef = pc.u[0] == 0u; if (coef) { e = gl_WorkGroupID.x * 64u + gl_LocalInvocationIndex; if (e >= F.volumeCount) return; }
+    VolRef R0 = VolRef(pc.p[0] + 128ul * e); VolumeInst v = R0.v; if (v.pc == NONE || coef != ((v.flags & VOL_HETERO) == 0u)) return; uvec3 res = uvec3(v.resX, v.resY, v.resZ); if (!coef && any(greaterThanEqual(c, res))) return;
+    Affine W = Affine(vec4(1, 0, 0, 0), vec4(0, 1, 0, 0), vec4(0, 0, 1, 0)); if (v.inst != NONE) W = getInst(v.inst).toWorld; vec3 size = 1.0 / v.cells; bool tex = !coef && pc.u[3] != NONE; uvec3 n = uvec3(coef ? 1u : 5u); vec3 first = vec3(0), dim = vec3(1); Affine fromUv;
+    if (tex) { // voxel centres under the cell and one more on each side
+        VolumeGrid g = VolGridRef(F.volumeGrids + 64ul * pc.u[3]).g; fromUv = invAffine(g.toUv); dim = vec3(textureSize(sampler3D(uTex3D[g.tex], uSmp[4]), 0)); vec3 a = vec3(1e30), b = vec3(-1e30);
+        for (uint k = 0u; k < 8u; k++) { vec3 q = xfPoint(g.toUv, v.lo + (vec3(c) + vec3(k & 1u, (k >> 1) & 1u, k >> 2)) * size) * dim - 0.5; a = min(a, q); b = max(b, q); } first = floor(a + 1e-3); n = uvec3(clamp(ceil(b - 1e-3) - first + 1.0, vec3(1), vec3(20)));
+    }
+    float lo = 1e30, hi = 0.0; bool emits = false; vec3 mean = vec3(0);
+    for (uint z = 0u; z < n.z; z++) for (uint y = 0u; y < n.y; y++) for (uint x = 0u; x < n.x; x++) {
+        vec3 q; if (tex) q = xfPoint(fromUv, (first + vec3(x, y, z) + 0.5) / dim); else { vec3 f = coef ? vec3(0.5) : vec3(x, y, z) / vec3(n - 1u); if (!coef) { uint s = hash2(x + 8u * y + 64u * z, c.x + 1024u * c.y + 1048576u * c.z); f = clamp(f + (vec3(u01(s), u01(hash32(s)), u01(hash32(s ^ 0x9e3779b9u))) - 0.5) / vec3(n - 1u), vec3(0), vec3(1)); } q = v.lo + (vec3(c) * (coef ? 0.0 : 1.0) + f * (coef ? vec3(res) : vec3(1))) * size; }
+        VolumeCoeffs k = volEval(e, xfPoint(W, q), q, vec3(0, 0, -1), PF_CAMERA, 0u);
+        if (coef) { R0.v.sigmaA = k.sigmaA; R0.v.sigmaS = k.sigmaS; R0.v.emission = k.emission; R0.v.phase = k.phase; R0.v.p0 = k.p0; R0.v.p1 = k.p1; return; }
+        vec3 s = k.sigmaA + k.sigmaS; lo = min(lo, minc(s)); hi = max(hi, maxc(s)); mean += s; emits = emits || maxc(k.emission) > 0.0;
+    }
+    float scale = uintBitsToFloat(pc.u[4]), m = tex ? 1.02 : 1.25; hi *= m; lo = tex ? lo * 0.98 : max(lo - 0.25 * (hi - lo), 0.0) * 0.9;
+    if (emits) { vec3 w = vec3(length(vec3(W.r0.x, W.r1.x, W.r2.x)), length(vec3(W.r0.y, W.r1.y, W.r2.y)), length(vec3(W.r0.z, W.r1.z, W.r2.z))) * size; hi = max(hi, 0.5 / max(maxc(w), 1e-12)); } // emission is found at collisions: ask for some where nothing absorbs
+    CellRef q = CellRef(pc.p[1] + 16ul * (c.x + res.x * (c.y + res.y * c.z))); float occ = unpackHalf2x16(q.c.meanBO).y; mean *= occ / float(n.x * n.y * n.z); q.c = VolumeCell(lo, hi * scale, packHalf2x16(min(mean.rg, 6e4)), packHalf2x16(vec2(min(mean.b, 6e4), occ)));
+}

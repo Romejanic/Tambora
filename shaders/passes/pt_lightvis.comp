@@ -1,0 +1,12 @@
+#version 460
+// Raster primary only: lamps visible to the camera are not in the raster pass; find the nearest one in front of the hit. No ray queries, tier 0 uses it too.
+#include "lib/lights.glsl"
+#include "lib/camera.glsl"
+#include "lib/path.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() { // p[0] hits ; p[4] list of lamp ids, u[0] count
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0);
+    HitBuf hb = HitBuf(pc.p[0] + SZ_HIT * i); HitRec h = hb.h; float best = h.inst == NONE ? 1e30 : h.t, t; uint id = NONE;
+    for (uint k = 0u; k < pc.u[0]; k++) { uint li = U32(pc.p[4] + 4ul * k).v; if (lightShapeHit(getLight(li), r.O, r.D, 0.0, best, t)) { best = t; id = li; } }
+    if (id != NONE) { h.t = best; h.inst = F.instanceCount + id; h.prim = 0u; h.bary = vec2(0); hb.h = h; }
+}

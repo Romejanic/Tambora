@@ -1,0 +1,85 @@
+#version 460
+// Adaptive sampling: keeps the sum of one half of the samples, estimates the error from the difference to the whole, and freezes converged pixels.
+// u[0] 0: after a sample (dispatched only when the class changes) ; 1: error of every pixel -> p[0] ; 2: decide. u[1] samples taken, u[2] threshold (float bits), u[3] radius of the neighbourhood,
+// u[4] 1: the threshold is about the picture after denoising (tbSettings.noiseAfterDenoising), u[5] weight of a neighbour with another normal, u[6] most that one pixel adds to the error, in units of the brightness around it (float bits)
+// Judged by the denoiser itself (Renderer::judge): 3: the picture of one half of the samples, u[3] which -> p[0] ; 4: p[1], p[2] both halves denoised -> p[0] squared error of the
+// finished picture as a screen shows it, of 255 ; 5: decide, u[2] the error allowed, u[3] radius
+// Samples where the noise is (Renderer::spread): 6: how much one sample of the pixel scatters, as a screen shows it, squared -> p[0].x ; 7: its root over the neighbourhood -> p[0].y, (F.rest: .z and .w for the light samples and the diffuse ray, counted apart)
+// and how many pixels have which -> p[1], four steps per doubling from 1/16 on: those that still take samples, those that do not, and of these the squared noise they keep, two steps per doubling from 2^-12 on ; 8: decide, u[2] samples per unit of it, u[4] at most ; 9: the end: both parts into the film
+#include "lib/path.glsl"
+#include "lib/adaptive.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+vec3 slotN(uint i) { vec3 v = V4(F.film + 16ul * (uint64_t(i) * F.filmStride + FS_NORMAL)).v.xyz; float l = dot(v, v); return l > 0.0 ? v * inversesqrt(l) : vec3(0); } // normal of the first hit, zero where nothing was hit
+vec3 shown(vec3 c) { // about what a view transform does: bright light rolls off, then the curve of sRGB
+    c = max(c, vec3(0)) * F.exposure; c = mix(c, 1.0 - 0.0576 / (max(c, vec3(0.76)) - 0.52), greaterThan(c, vec3(0.76))); return 255.0 * mix(12.92 * c, 1.055 * pow(max(c, vec3(1e-9)), vec3(1.0 / 2.4)) - 0.055, greaterThan(c, vec3(0.0031308)));
+}
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer BinsRef { uint n[64]; };
+void bin(uint h, float x, float lowest) { atomicAdd(BinsRef(pc.p[1]).n[h * 64u + uint(clamp((h == 2u ? 2.0 : 4.0) * (log2(max(x, 1e-9)) - lowest), 0.0, 63.0))], 1u); }
+void tally(float s, uint count) { if (count == 0u) bin(0u, s, -4.0); else { bin(1u, s, -4.0); bin(2u, s * s / float(count), -12.0); } }
+void main() { // p[0] scratch, vec4 per pixel ; p[3] counters
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x, n = pc.u[1]; AdaptRef r = AdaptRef(F.adapt + SZ_ADAPT * i); vec4 S = V4(F.film + 16ul * (uint64_t(i) * F.filmStride + FS_COMBINED)).v;
+    if (pc.u[0] == 0u) { // half = sum of c(k) (S(k) - S(k-1)), summed by parts: only class changes need work
+        if (F.rest != 0ul) { RestRef t = RestRef(F.rest + SZ_REST * i); if (t.a.count == 0u) t.a.half_ += sampleClass(n - 1u) ? t.a.sum : -t.a.sum; }
+        if (r.a.count == 0u) r.a.half_ += sampleClass(n - 1u) ? S : -S; return;
+    }
+    if (pc.u[0] == 1u) {
+        if (r.a.count != 0u) { RwV4(pc.p[0] + 16ul * i).v = vec4(0, 0, 0, pc.u[4] != 0u ? (S.r + S.g + S.b) / float(r.a.count) : 0.0); return; } // done: must not hold back its neighbours
+        vec4 A = r.a.half_; if (sampleClass(n)) A += S; float m = 1.0 / float(n); float I = (S.r + S.g + S.b) * m;
+        vec4 d = abs(S - 2.0 * A) * m; if (pc.u[4] != 0u) { RwV4(pc.p[0] + 16ul * i).v = vec4(d.r + d.g + d.b, 0, 0, I); return; }
+        // Dammertz et al. 2010, normalised as in Cycles so that its noise threshold means the same: relative error above 1, square root below
+        float e = (d.r + d.g + d.b) / (1e-4 + (I < 1.0 ? sqrt(max(I, 0.0)) : I)); RwV4(pc.p[0] + 16ul * i).v = vec4(max(e, d.a), 0, 0, 0); return;
+    }
+    if (pc.u[0] == 3u) {
+        vec4 v = S / float(r.a.count); if (r.a.count == 0u) { vec4 A = r.a.half_; if (sampleClass(n)) A += S; v = (pc.u[3] == 0u ? A : S - A) * (2.0 / float(n)); } v.a = clamp(v.a, 0.0, 1.0); RwV4(pc.p[0] + 16ul * i).v = v; return;
+    }
+    if (pc.u[0] == 4u) { vec3 d = shown(V4(pc.p[1] + 16ul * i).v.rgb) - shown(V4(pc.p[2] + 16ul * i).v.rgb); float e = dot(d, d) / 12.0; RwV4(pc.p[0] + 16ul * i).v = vec4(finite1(e) ? e : 1e4); return; } // the mean of two halves has a quarter of the variance of their difference
+    if (pc.u[0] == 9u) {
+        RestRef t = RestRef(F.rest + SZ_REST * i); const float k = float(F.adapt == 0ul || r.a.count == 0u ? n : r.a.count) / float(t.a.count == 0u ? n : t.a.count); RwV4(F.film + 16ul * (uint64_t(i) * F.filmStride + FS_COMBINED)).v = S + vec4(t.a.sum * k, 0);
+        if (F.filmPasses != 0u) { RestLight l = RestLightRef(restLight(i)).a; filmAdd(i, FS_DIFF_DIR, vec4(l.diffDir * k, 0)); filmAdd(i, FS_DIFF_IND, vec4(l.diffInd * k, 0)); filmAdd(i, FS_GLOSS_DIR, vec4(l.glossDir * k, 0)); filmAdd(i, FS_TRANS_DIR, vec4(l.transDir * k, 0)); filmAdd(i, FS_GLOSS_IND, vec4(l.glossInd * k, 0)); }
+        return;
+    }
+    if (pc.u[0] == 6u && F.rest != 0ul) { // each part around the colour of the pixel, where the curve of the screen has the slope that counts
+        RestRef t = RestRef(F.rest + SZ_REST * i); const uint a = r.a.count == 0u ? n : r.a.count, b = t.a.count == 0u ? n : t.a.count; vec3 A = r.a.half_.rgb, B = t.a.half_; if (sampleClass(a)) A += S.rgb; if (sampleClass(b)) B += t.a.sum;
+        const vec3 C = S.rgb / float(a) + t.a.sum / float(b), dA = (2.0 * A - S.rgb) / float(a), dB = (2.0 * B - t.a.sum) / float(b), x = shown(C + dA) - shown(C - dA), y = shown(C + dB) - shown(C - dB);
+        const float e = dot(x, x) * float(a) / 12.0, f = dot(y, y) * float(b) / 12.0; RwV4(pc.p[0] + 16ul * i).v = vec4(finite1(e) ? e : 0.0, 0, finite1(f) ? f : 0.0, 0); return;
+    }
+    if (pc.u[0] == 6u) {
+        float m = float(r.a.count == 0u ? n : r.a.count); vec4 A = r.a.half_; if (sampleClass(uint(m))) A += S; vec3 d = shown(2.0 * A.rgb / m) - shown(2.0 * (S.rgb - A.rgb) / m); float e = dot(d, d) * m / 12.0;
+        RwV4(pc.p[0] + 16ul * i).v = vec4(finite1(e) ? e : 0.0, 0, 0, 0); return; // two means of m / 2 samples each: their difference has 4 / m of the variance of one sample
+    }
+    if (pc.u[0] == 7u) {
+        vec2 s = vec2(0); float k = 0.0; int R = int(pc.u[3]);
+        for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++) { ivec2 q = ivec2(px) + ivec2(x, y); if (q.x < 0 || q.y < 0 || q.x >= int(F.width) || q.y >= int(F.height)) continue; const uint64_t o = pc.p[0] + 16ul * uint(q.y * int(F.width) + q.x); s += vec2(RwF32(o).v, RwF32(o + 8ul).v); k += 1.0; }
+        s = sqrt(s / k); RwF32(pc.p[0] + 16ul * i + 4ul).v = s.x; RwF32(pc.p[0] + 16ul * i + 12ul).v = s.y; tally(s.x, r.a.count); if (F.rest != 0ul) tally(s.y, RestRef(F.rest + SZ_REST * i).a.count); return;
+    }
+    if (pc.u[0] == 8u) { // counters: pixels that go on, and how many of them with each part
+        const float k = uintBitsToFloat(pc.u[2]); const bool last = n >= pc.u[4]; if (r.a.count == 0u) { if (last || float(n) >= RwF32(pc.p[0] + 16ul * i + 4ul).v * k) r.a.count = n; else atomicAdd(RwU32(pc.p[3] + 4ul * (CNT_ACTIVE + 1u)).v, 1u); }
+        if (F.rest != 0ul && !restDone(i)) { if (last || pc.u[3] != 0u || float(n) >= RwF32(pc.p[0] + 16ul * i + 12ul).v * k) RestRef(F.rest + SZ_REST * i).a.count = n; else atomicAdd(RwU32(pc.p[3] + 4ul * (CNT_ACTIVE + 2u)).v, 1u); }
+        if (!pixelDone(i)) atomicAdd(RwU32(pc.p[3] + 4ul * CNT_ACTIVE).v, 1u); return;
+    }
+    if (pc.u[0] == 5u) {
+        if (r.a.count != 0u) return; float s = 0.0, k = 0.0; int R = int(pc.u[3]); // every other pixel of a window: the error varies slowly after denoising
+        for (int y = -R; y <= R; y += 2) for (int x = -R; x <= R; x += 2) { ivec2 q = ivec2(px) + ivec2(x, y); if (q.x < 0 || q.y < 0 || q.x >= int(F.width) || q.y >= int(F.height)) continue; s += V4(pc.p[0] + 16ul * uint(q.y * int(F.width) + q.x)).v.x; k += 1.0; }
+        vec4 A = r.a.half_; if (sampleClass(n)) A += S; bool open = abs(S.a - 2.0 * A.a) / float(n) > 0.05; // alpha is not denoised
+        if (!open && s < sqr(uintBitsToFloat(pc.u[2])) * k) r.a.count = n; else atomicAdd(RwU32(pc.p[3] + 4ul * CNT_ACTIVE).v, 1u); return;
+    }
+    if (r.a.count != 0u) return; float e = 0.0; int R = int(min(pc.u[3], 4u));
+    if (pc.u[4] != 0u) {
+        // The picture will be denoised: what counts is the error of the mean over the neighbours a denoiser would average, those with a similar normal. The errors of the pixels are
+        // independent, so their squares add up: a steadier estimate than any single pixel gives after 16 samples. Only pixels that still take samples add to the error (what more
+        // samples can still improve), all of them to the weight: so the last pixels of a neighbourhood are not left to bring down its error alone.
+        vec3 n0 = slotN(i); float sw = 0.0, sI = 0.0, edge = uintBitsToFloat(pc.u[5]), w[81]; int k = 0;
+        for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++, k++) {
+            ivec2 q = ivec2(px) + ivec2(x, y); w[k] = 0.0; if (q.x < 0 || q.y < 0 || q.x >= int(F.width) || q.y >= int(F.height)) continue; uint j = uint(q.y * int(F.width) + q.x);
+            w[k] = mix(edge, 1.0, smoothstep(0.8, 0.95, dot(n0, slotN(j)) + (n0 == vec3(0) ? 1.0 : 0.0))); sI += w[k] * V4(pc.p[0] + 16ul * j).v.a; sw += w[k];
+        }
+        float I = sI / sw, top = uintBitsToFloat(pc.u[6]) * I, s2 = 0.0; k = 0; // top: a firefly counts as a pixel that is wrong by the brightness around it. Denoisers take most of it out, and it would hold its neighbourhood for hundreds of samples
+        for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++, k++) { if (w[k] == 0.0) continue; ivec2 q = ivec2(px) + ivec2(x, y); float d = w[k] * min(V4(pc.p[0] + 16ul * uint(q.y * int(F.width) + q.x)).v.x, top); s2 += d * d; }
+        e = sqrt(s2) / sw / (1e-4 + (I < 1.0 ? sqrt(max(I, 0.0)) : I));
+        vec4 A = r.a.half_; if (sampleClass(n)) A += S; if (abs(S.a - 2.0 * A.a) / float(n) > 0.05) e = 1e30; // alpha is not denoised: its own noise must be gone
+        if (e < uintBitsToFloat(pc.u[2])) r.a.count = n; else atomicAdd(RwU32(pc.p[3] + 4ul * CNT_ACTIVE).v, 1u); return;
+    }
+    // the worst of the neighbourhood: one lucky pixel must not stop early
+    for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++) { ivec2 q = ivec2(px) + ivec2(x, y); if (q.x < 0 || q.y < 0 || q.x >= int(F.width) || q.y >= int(F.height)) continue; e = max(e, V4(pc.p[0] + 16ul * uint(q.y * int(F.width) + q.x)).v.x); }
+    if (e < uintBitsToFloat(pc.u[2])) r.a.count = n; else atomicAdd(RwU32(pc.p[3] + 4ul * CNT_ACTIVE).v, 1u);
+}

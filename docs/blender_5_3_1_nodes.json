@@ -1,0 +1,7493 @@
+{
+ "NodeFrame": {
+  "inputs": [],
+  "outputs": [],
+  "props": {
+   "text": {
+    "type": "POINTER",
+    "default": null
+   },
+   "shrink": {
+    "type": "BOOLEAN",
+    "default": true
+   },
+   "label_size": {
+    "type": "INT",
+    "default": 20
+   }
+  }
+ },
+ "NodeGroup": {
+  "error": "Error: Node type NodeGroup undefined\n"
+ },
+ "NodeGroupInput": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "id": "__extend__",
+    "type": "NodeSocketVirtual",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "NodeGroupOutput": {
+  "inputs": [
+   {
+    "name": "",
+    "id": "__extend__",
+    "type": "NodeSocketVirtual",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [],
+  "props": {
+   "is_active_output": {
+    "type": "BOOLEAN",
+    "default": true
+   }
+  }
+ },
+ "NodeReroute": {
+  "inputs": [
+   {
+    "name": "Input",
+    "id": "Input",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Output",
+    "id": "Output",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "socket_idname": {
+    "type": "STRING",
+    "default": "NodeSocketColor"
+   }
+  }
+ },
+ "ShaderNode": {
+  "error": "Error: Node type ShaderNode undefined\n"
+ },
+ "ShaderNodeAddShader": {
+  "inputs": [
+   {
+    "name": "Shader",
+    "id": "Shader",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Shader",
+    "id": "Shader_001",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Shader",
+    "id": "Shader",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeAmbientOcclusion": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Distance",
+    "id": "Distance",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "AO",
+    "id": "AO",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "samples": {
+    "type": "INT",
+    "default": 16
+   },
+   "inside": {
+    "type": "BOOLEAN",
+    "default": false
+   },
+   "only_local": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeAttribute": {
+  "inputs": [
+   {
+    "name": "LightIndex",
+    "id": "LightIndex",
+    "type": "NodeSocketInt",
+    "default": 0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "attribute_type": {
+    "type": "ENUM",
+    "items": [
+     "GEOMETRY",
+     "OBJECT",
+     "INSTANCER",
+     "VIEW_LAYER",
+     "LIGHT"
+    ],
+    "default": "GEOMETRY"
+   },
+   "attribute_name": {
+    "type": "STRING",
+    "default": ""
+   }
+  }
+ },
+ "ShaderNodeBackground": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Strength",
+    "id": "Strength",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Background",
+    "id": "Background",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeBevel": {
+  "inputs": [
+   {
+    "name": "Radius",
+    "id": "Radius",
+    "type": "NodeSocketFloat",
+    "default": 0.05,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "samples": {
+    "type": "INT",
+    "default": 4
+   }
+  }
+ },
+ "ShaderNodeBlackbody": {
+  "inputs": [
+   {
+    "name": "Temperature",
+    "id": "Temperature",
+    "type": "NodeSocketFloatColorTemperature",
+    "default": 6500.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeBrightContrast": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Brightness",
+    "id": "Bright",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Contrast",
+    "id": "Contrast",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeBsdfAnisotropic": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Rotation",
+    "id": "Rotation",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Tangent",
+    "id": "Tangent",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "distribution": {
+    "type": "ENUM",
+    "items": [
+     "BECKMANN",
+     "GGX",
+     "ASHIKHMIN_SHIRLEY",
+     "MULTI_GGX"
+    ],
+    "default": "MULTI_GGX"
+   }
+  }
+ },
+ "ShaderNodeBsdfDiffuse": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeBsdfGlass": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Rotation",
+    "id": "Rotation",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Tangent",
+    "id": "Tangent",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Thin Film Thickness",
+    "id": "Thin Film Thickness",
+    "type": "NodeSocketFloatWavelength",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Thin Film IOR",
+    "id": "Thin Film IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.33,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "distribution": {
+    "type": "ENUM",
+    "items": [
+     "BECKMANN",
+     "GGX",
+     "MULTI_GGX"
+    ],
+    "default": "MULTI_GGX"
+   }
+  }
+ },
+ "ShaderNodeBsdfHair": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Offset",
+    "id": "Offset",
+    "type": "NodeSocketFloatAngle",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "RoughnessU",
+    "id": "RoughnessU",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.1,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "RoughnessV",
+    "id": "RoughnessV",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Tangent",
+    "id": "Tangent",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "component": {
+    "type": "ENUM",
+    "items": [
+     "Reflection",
+     "Transmission"
+    ],
+    "default": "Reflection"
+   }
+  }
+ },
+ "ShaderNodeBsdfHairPrincipled": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.017513,
+     0.005763,
+     0.002059,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Melanin",
+    "id": "Melanin",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.8,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Melanin Redness",
+    "id": "Melanin Redness",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Tint",
+    "id": "Tint",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Absorption Coefficient",
+    "id": "Absorption Coefficient",
+    "type": "NodeSocketVector",
+    "default": [
+     0.245531,
+     0.52,
+     1.365
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Aspect Ratio",
+    "id": "Aspect Ratio",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.85,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.3,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Radial Roughness",
+    "id": "Radial Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.3,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Coat",
+    "id": "Coat",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.55,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Offset",
+    "id": "Offset",
+    "type": "NodeSocketFloatAngle",
+    "default": 0.034907,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Random Color",
+    "id": "Random Color",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Random Roughness",
+    "id": "Random Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Random",
+    "id": "Random",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Reflection",
+    "id": "R lobe",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Transmission",
+    "id": "TT lobe",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Secondary Reflection",
+    "id": "TRT lobe",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "model": {
+    "type": "ENUM",
+    "items": [
+     "CHIANG",
+     "HUANG"
+    ],
+    "default": "CHIANG"
+   },
+   "parametrization": {
+    "type": "ENUM",
+    "items": [
+     "ABSORPTION",
+     "MELANIN",
+     "COLOR"
+    ],
+    "default": "COLOR"
+   }
+  }
+ },
+ "ShaderNodeBsdfMetallic": {
+  "inputs": [
+   {
+    "name": "Base Color",
+    "id": "Base Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.617,
+     0.577,
+     0.54,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Edge Tint",
+    "id": "Edge Tint",
+    "type": "NodeSocketColor",
+    "default": [
+     0.695,
+     0.726,
+     0.77,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketVector",
+    "default": [
+     2.757,
+     2.513,
+     2.231
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Extinction",
+    "id": "Extinction",
+    "type": "NodeSocketVector",
+    "default": [
+     3.867,
+     3.404,
+     3.009
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Rotation",
+    "id": "Rotation",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Tangent",
+    "id": "Tangent",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Thin Film Thickness",
+    "id": "Thin Film Thickness",
+    "type": "NodeSocketFloatWavelength",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Thin Film IOR",
+    "id": "Thin Film IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.33,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "distribution": {
+    "type": "ENUM",
+    "items": [
+     "BECKMANN",
+     "GGX",
+     "MULTI_GGX"
+    ],
+    "default": "MULTI_GGX"
+   },
+   "fresnel_type": {
+    "type": "ENUM",
+    "items": [
+     "PHYSICAL_CONDUCTOR",
+     "F82"
+    ],
+    "default": "F82"
+   }
+  }
+ },
+ "ShaderNodeBsdfPrincipled": {
+  "inputs": [
+   {
+    "name": "Base Color",
+    "id": "Base Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Metallic",
+    "id": "Metallic",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Thin Wall",
+    "id": "Thin Wall",
+    "type": "NodeSocketBool",
+    "default": false,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Diffuse Roughness",
+    "id": "Diffuse Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Subsurface Weight",
+    "id": "Subsurface Weight",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Subsurface Radius",
+    "id": "Subsurface Radius",
+    "type": "NodeSocketVector",
+    "default": [
+     1.0,
+     0.2,
+     0.1
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Subsurface Scale",
+    "id": "Subsurface Scale",
+    "type": "NodeSocketFloatDistance",
+    "default": 0.005,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Subsurface IOR",
+    "id": "Subsurface IOR",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.4,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Subsurface Anisotropy",
+    "id": "Subsurface Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Specular IOR Level",
+    "id": "Specular IOR Level",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Specular Tint",
+    "id": "Specular Tint",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropic",
+    "id": "Anisotropic",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropic Rotation",
+    "id": "Anisotropic Rotation",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Tangent",
+    "id": "Tangent",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Transmission Weight",
+    "id": "Transmission Weight",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Transmission Dispersion Scale",
+    "id": "Transmission Dispersion Scale",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Transmission Dispersion Abbe Number",
+    "id": "Transmission Dispersion Abbe Number",
+    "type": "NodeSocketFloat",
+    "default": 20.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Coat Weight",
+    "id": "Coat Weight",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Coat Roughness",
+    "id": "Coat Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.03,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Coat IOR",
+    "id": "Coat IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Coat Tint",
+    "id": "Coat Tint",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Coat Normal",
+    "id": "Coat Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Sheen Weight",
+    "id": "Sheen Weight",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Sheen Roughness",
+    "id": "Sheen Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Sheen Tint",
+    "id": "Sheen Tint",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Emission Color",
+    "id": "Emission Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Emission Strength",
+    "id": "Emission Strength",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Thin Film Thickness",
+    "id": "Thin Film Thickness",
+    "type": "NodeSocketFloatWavelength",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Thin Film IOR",
+    "id": "Thin Film IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.33,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "distribution": {
+    "type": "ENUM",
+    "items": [
+     "GGX",
+     "MULTI_GGX"
+    ],
+    "default": "MULTI_GGX"
+   },
+   "subsurface_method": {
+    "type": "ENUM",
+    "items": [
+     "BURLEY",
+     "RANDOM_WALK",
+     "RANDOM_WALK_SKIN",
+     "RANDOM_WALK_LEGACY"
+    ],
+    "default": "RANDOM_WALK"
+   }
+  }
+ },
+ "ShaderNodeBsdfRayPortal": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Direction",
+    "id": "Direction",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeBsdfRefraction": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.45,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "distribution": {
+    "type": "ENUM",
+    "items": [
+     "BECKMANN",
+     "GGX"
+    ],
+    "default": "BECKMANN"
+   }
+  }
+ },
+ "ShaderNodeBsdfSheen": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "distribution": {
+    "type": "ENUM",
+    "items": [
+     "ASHIKHMIN",
+     "MICROFIBER"
+    ],
+    "default": "MICROFIBER"
+   }
+  }
+ },
+ "ShaderNodeBsdfToon": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Size",
+    "id": "Size",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Smooth",
+    "id": "Smooth",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "component": {
+    "type": "ENUM",
+    "items": [
+     "DIFFUSE",
+     "GLOSSY"
+    ],
+    "default": "DIFFUSE"
+   }
+  }
+ },
+ "ShaderNodeBsdfTranslucent": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeBsdfTransparent": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeBump": {
+  "inputs": [
+   {
+    "name": "Strength",
+    "id": "Strength",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Distance",
+    "id": "Distance",
+    "type": "NodeSocketFloat",
+    "default": 0.001,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Filter Width",
+    "id": "Filter Width",
+    "type": "NodeSocketFloatPixel",
+    "default": 0.1,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Height",
+    "id": "Height",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "invert": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeCameraData": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "View Vector",
+    "id": "View Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "View Z Depth",
+    "id": "View Z Depth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "View Distance",
+    "id": "View Distance",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeClamp": {
+  "inputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Min",
+    "id": "Min",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Max",
+    "id": "Max",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Result",
+    "id": "Result",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "clamp_type": {
+    "type": "ENUM",
+    "items": [
+     "MINMAX",
+     "RANGE"
+    ],
+    "default": "MINMAX"
+   }
+  }
+ },
+ "ShaderNodeCombineColor": {
+  "inputs": [
+   {
+    "name": "Red",
+    "id": "Red",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Green",
+    "id": "Green",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Blue",
+    "id": "Blue",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "mode": {
+    "type": "ENUM",
+    "items": [
+     "RGB",
+     "HSV",
+     "HSL"
+    ],
+    "default": "RGB"
+   }
+  }
+ },
+ "ShaderNodeCombineXYZ": {
+  "inputs": [
+   {
+    "name": "X",
+    "id": "X",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Y",
+    "id": "Y",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Z",
+    "id": "Z",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeCustomGroup": {
+  "error": "Error: Node type ShaderNodeCustomGroup undefined\n"
+ },
+ "ShaderNodeDisplacement": {
+  "inputs": [
+   {
+    "name": "Height",
+    "id": "Height",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Midlevel",
+    "id": "Midlevel",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 0.01,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Displacement",
+    "id": "Displacement",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "space": {
+    "type": "ENUM",
+    "items": [
+     "OBJECT",
+     "WORLD"
+    ],
+    "default": "OBJECT"
+   }
+  }
+ },
+ "ShaderNodeEeveeSpecular": {
+  "inputs": [
+   {
+    "name": "Base Color",
+    "id": "Base Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Specular",
+    "id": "Specular",
+    "type": "NodeSocketColor",
+    "default": [
+     0.03,
+     0.03,
+     0.03,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.2,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Emissive Color",
+    "id": "Emissive Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Transparency",
+    "id": "Transparency",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Clear Coat",
+    "id": "Clear Coat",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Clear Coat Roughness",
+    "id": "Clear Coat Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Clear Coat Normal",
+    "id": "Clear Coat Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSDF",
+    "id": "BSDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeEmission": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Strength",
+    "id": "Strength",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Emission",
+    "id": "Emission",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeFloatCurve": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Factor",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "mapping": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeFresnel": {
+  "inputs": [
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloat",
+    "default": 1.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeGamma": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Gamma",
+    "id": "Gamma",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeGroup": {
+  "inputs": [],
+  "outputs": [],
+  "props": {
+   "node_tree": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeHairInfo": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Is Strand",
+    "id": "Is Strand",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Intercept",
+    "id": "Intercept",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Length",
+    "id": "Length",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Thickness",
+    "id": "Thickness",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Tangent Normal",
+    "id": "Tangent Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Random",
+    "id": "Random",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeHoldout": {
+  "inputs": [
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Holdout",
+    "id": "Holdout",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeHueSaturation": {
+  "inputs": [
+   {
+    "name": "Hue",
+    "id": "Hue",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Saturation",
+    "id": "Saturation",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeInvert": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeLayerWeight": {
+  "inputs": [
+   {
+    "name": "Blend",
+    "id": "Blend",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Fresnel",
+    "id": "Fresnel",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Facing",
+    "id": "Facing",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeLightAccumulation": {
+  "inputs": [
+   {
+    "name": "Diffuse Light",
+    "id": "Diffuse Light",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Diffuse Color",
+    "id": "Diffuse Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Glossy Light",
+    "id": "Glossy Light",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Glossy Color",
+    "id": "Glossy Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Transmission Light",
+    "id": "Transmission Light",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Transmission Color",
+    "id": "Transmission Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "LightIndex",
+    "id": "LightIndex",
+    "type": "NodeSocketInt",
+    "default": 0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Shader",
+    "id": "Shader",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeLightEvaluation": {
+  "inputs": [
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "LightIndex",
+    "id": "LightIndex",
+    "type": "NodeSocketInt",
+    "default": 0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Factor",
+    "id": "Factor",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Mask",
+    "id": "Mask",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Direction",
+    "id": "Direction",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Distance",
+    "id": "Distance",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "mode": {
+    "type": "ENUM",
+    "items": [
+     "DIFFUSE",
+     "GLOSSY"
+    ],
+    "default": "DIFFUSE"
+   }
+  }
+ },
+ "ShaderNodeLightFalloff": {
+  "inputs": [
+   {
+    "name": "Strength",
+    "id": "Strength",
+    "type": "NodeSocketFloat",
+    "default": 100.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Smooth",
+    "id": "Smooth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Quadratic",
+    "id": "Quadratic",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Linear",
+    "id": "Linear",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Constant",
+    "id": "Constant",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeLightInfo": {
+  "inputs": [
+   {
+    "name": "LightIndex",
+    "id": "LightIndex",
+    "type": "NodeSocketInt",
+    "default": 0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Power",
+    "id": "Power",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeLightIterInternalInput": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "LightIndex",
+    "id": "LightIndex",
+    "type": "NodeSocketInt",
+    "default": 0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeLightIterInternalOutput": {
+  "inputs": [],
+  "outputs": [],
+  "props": {}
+ },
+ "ShaderNodeLightPath": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Is Camera Ray",
+    "id": "Is Camera Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Is Shadow Ray",
+    "id": "Is Shadow Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Is Diffuse Ray",
+    "id": "Is Diffuse Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Is Glossy Ray",
+    "id": "Is Glossy Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Is Singular Ray",
+    "id": "Is Singular Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Is Reflection Ray",
+    "id": "Is Reflection Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Is Transmission Ray",
+    "id": "Is Transmission Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Is Volume Scatter Ray",
+    "id": "Is Volume Scatter Ray",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Ray Length",
+    "id": "Ray Length",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Ray Depth",
+    "id": "Ray Depth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Diffuse Depth",
+    "id": "Diffuse Depth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Glossy Depth",
+    "id": "Glossy Depth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Transparent Depth",
+    "id": "Transparent Depth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Transmission Depth",
+    "id": "Transmission Depth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Portal Depth",
+    "id": "Portal Depth",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeMapRange": {
+  "inputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "From Min",
+    "id": "From Min",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "From Max",
+    "id": "From Max",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "To Min",
+    "id": "To Min",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "To Max",
+    "id": "To Max",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Steps",
+    "id": "Steps",
+    "type": "NodeSocketFloat",
+    "default": 4.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": false
+   },
+   {
+    "name": "From Min",
+    "id": "From_Min_FLOAT3",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "From Max",
+    "id": "From_Max_FLOAT3",
+    "type": "NodeSocketVector",
+    "default": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "To Min",
+    "id": "To_Min_FLOAT3",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "To Max",
+    "id": "To_Max_FLOAT3",
+    "type": "NodeSocketVector",
+    "default": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Steps",
+    "id": "Steps_FLOAT3",
+    "type": "NodeSocketVector",
+    "default": [
+     4.0,
+     4.0,
+     4.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Result",
+    "id": "Result",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "props": {
+   "clamp": {
+    "type": "BOOLEAN",
+    "default": true
+   },
+   "interpolation_type": {
+    "type": "ENUM",
+    "items": [
+     "LINEAR",
+     "STEPPED",
+     "SMOOTHSTEP",
+     "SMOOTHERSTEP"
+    ],
+    "default": "LINEAR"
+   },
+   "data_type": {
+    "type": "ENUM",
+    "items": [
+     "FLOAT",
+     "FLOAT_VECTOR"
+    ],
+    "default": "FLOAT"
+   }
+  }
+ },
+ "ShaderNodeMapping": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Location",
+    "id": "Location",
+    "type": "NodeSocketVectorTranslation",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Rotation",
+    "id": "Rotation",
+    "type": "NodeSocketVectorEuler",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketVectorXYZ",
+    "default": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "vector_type": {
+    "type": "ENUM",
+    "items": [
+     "POINT",
+     "TEXTURE",
+     "VECTOR",
+     "NORMAL"
+    ],
+    "default": "POINT"
+   }
+  }
+ },
+ "ShaderNodeMath": {
+  "inputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Value",
+    "id": "Value_001",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Value",
+    "id": "Value_002",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "operation": {
+    "type": "ENUM",
+    "items": [
+     "ADD",
+     "SUBTRACT",
+     "MULTIPLY",
+     "DIVIDE",
+     "MULTIPLY_ADD",
+     "POWER",
+     "LOGARITHM",
+     "SQRT",
+     "INVERSE_SQRT",
+     "ABSOLUTE",
+     "EXPONENT",
+     "MINIMUM",
+     "MAXIMUM",
+     "LESS_THAN",
+     "GREATER_THAN",
+     "SIGN",
+     "COMPARE",
+     "SMOOTH_MIN",
+     "SMOOTH_MAX",
+     "ROUND",
+     "FLOOR",
+     "CEIL",
+     "TRUNC",
+     "FRACT",
+     "MODULO",
+     "FLOORED_MODULO",
+     "WRAP",
+     "SNAP",
+     "PINGPONG",
+     "SINE",
+     "COSINE",
+     "TANGENT",
+     "ARCSINE",
+     "ARCCOSINE",
+     "ARCTANGENT",
+     "ARCTAN2",
+     "SINH",
+     "COSH",
+     "TANH",
+     "RADIANS",
+     "DEGREES"
+    ],
+    "default": "ADD"
+   },
+   "use_clamp": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeMix": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Factor_Float",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Factor_Vector",
+    "type": "NodeSocketVectorFactor",
+    "default": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "A",
+    "id": "A_Float",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "B",
+    "id": "B_Float",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "A",
+    "id": "A_Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "B",
+    "id": "B_Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "A",
+    "id": "A_Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "B",
+    "id": "B_Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "A",
+    "id": "A_Rotation",
+    "type": "NodeSocketRotation",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "B",
+    "id": "B_Rotation",
+    "type": "NodeSocketRotation",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Result",
+    "id": "Result_Float",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Result",
+    "id": "Result_Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Result",
+    "id": "Result_Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Result",
+    "id": "Result_Rotation",
+    "type": "NodeSocketRotation",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "props": {
+   "data_type": {
+    "type": "ENUM",
+    "items": [
+     "FLOAT",
+     "VECTOR",
+     "RGBA",
+     "ROTATION"
+    ],
+    "default": "FLOAT"
+   },
+   "factor_mode": {
+    "type": "ENUM",
+    "items": [
+     "UNIFORM",
+     "NON_UNIFORM"
+    ],
+    "default": "UNIFORM"
+   },
+   "blend_type": {
+    "type": "ENUM",
+    "items": [
+     "MIX",
+     "DARKEN",
+     "MULTIPLY",
+     "BURN",
+     "LIGHTEN",
+     "SCREEN",
+     "DODGE",
+     "ADD",
+     "OVERLAY",
+     "SOFT_LIGHT",
+     "LINEAR_LIGHT",
+     "DIFFERENCE",
+     "EXCLUSION",
+     "SUBTRACT",
+     "DIVIDE",
+     "HUE",
+     "SATURATION",
+     "COLOR",
+     "VALUE"
+    ],
+    "default": "MIX"
+   },
+   "clamp_factor": {
+    "type": "BOOLEAN",
+    "default": true
+   },
+   "clamp_result": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeMixRGB": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color1",
+    "id": "Color1",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color2",
+    "id": "Color2",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "blend_type": {
+    "type": "ENUM",
+    "items": [
+     "MIX",
+     "DARKEN",
+     "MULTIPLY",
+     "BURN",
+     "LIGHTEN",
+     "SCREEN",
+     "DODGE",
+     "ADD",
+     "OVERLAY",
+     "SOFT_LIGHT",
+     "LINEAR_LIGHT",
+     "DIFFERENCE",
+     "EXCLUSION",
+     "SUBTRACT",
+     "DIVIDE",
+     "HUE",
+     "SATURATION",
+     "COLOR",
+     "VALUE"
+    ],
+    "default": "MIX"
+   },
+   "use_alpha": {
+    "type": "BOOLEAN",
+    "default": false
+   },
+   "use_clamp": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeMixShader": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Shader",
+    "id": "Shader",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Shader",
+    "id": "Shader_001",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Shader",
+    "id": "Shader",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeNewGeometry": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Tangent",
+    "id": "Tangent",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "True Normal",
+    "id": "True Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Incoming",
+    "id": "Incoming",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Parametric",
+    "id": "Parametric",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Backfacing",
+    "id": "Backfacing",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Pointiness",
+    "id": "Pointiness",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Random Per Island",
+    "id": "Random Per Island",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeNormal": {
+  "inputs": [
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVectorDirection",
+    "default": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVectorDirection",
+    "default": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Dot",
+    "id": "Dot",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeNormalMap": {
+  "inputs": [
+   {
+    "name": "Strength",
+    "id": "Strength",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "space": {
+    "type": "ENUM",
+    "items": [
+     "TANGENT",
+     "OBJECT",
+     "WORLD",
+     "BLENDER_OBJECT",
+     "BLENDER_WORLD"
+    ],
+    "default": "TANGENT"
+   },
+   "uv_map": {
+    "type": "STRING",
+    "default": ""
+   },
+   "convention": {
+    "type": "ENUM",
+    "items": [
+     "OPENGL",
+     "DIRECTX"
+    ],
+    "default": "OPENGL"
+   },
+   "base": {
+    "type": "ENUM",
+    "items": [
+     "ORIGINAL",
+     "DISPLACED"
+    ],
+    "default": "DISPLACED"
+   }
+  }
+ },
+ "ShaderNodeObjectInfo": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Location",
+    "id": "Location",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Object Index",
+    "id": "Object Index",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Material Index",
+    "id": "Material Index",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Random",
+    "id": "Random",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeOutputAOV": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [],
+  "props": {
+   "aov_name": {
+    "type": "STRING",
+    "default": ""
+   }
+  }
+ },
+ "ShaderNodeOutputLight": {
+  "inputs": [
+   {
+    "name": "Surface",
+    "id": "Surface",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [],
+  "props": {
+   "is_active_output": {
+    "type": "BOOLEAN",
+    "default": true
+   },
+   "target": {
+    "type": "ENUM",
+    "items": [
+     "ALL",
+     "EEVEE",
+     "CYCLES"
+    ],
+    "default": "ALL"
+   }
+  }
+ },
+ "ShaderNodeOutputLineStyle": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     0.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color Fac",
+    "id": "Color Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha Fac",
+    "id": "Alpha Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [],
+  "props": {
+   "is_active_output": {
+    "type": "BOOLEAN",
+    "default": true
+   },
+   "target": {
+    "type": "ENUM",
+    "items": [
+     "ALL",
+     "EEVEE",
+     "CYCLES"
+    ],
+    "default": "ALL"
+   },
+   "blend_type": {
+    "type": "ENUM",
+    "items": [
+     "MIX",
+     "DARKEN",
+     "MULTIPLY",
+     "BURN",
+     "LIGHTEN",
+     "SCREEN",
+     "DODGE",
+     "ADD",
+     "OVERLAY",
+     "SOFT_LIGHT",
+     "LINEAR_LIGHT",
+     "DIFFERENCE",
+     "EXCLUSION",
+     "SUBTRACT",
+     "DIVIDE",
+     "HUE",
+     "SATURATION",
+     "COLOR",
+     "VALUE"
+    ],
+    "default": "MIX"
+   },
+   "use_alpha": {
+    "type": "BOOLEAN",
+    "default": false
+   },
+   "use_clamp": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeOutputMaterial": {
+  "inputs": [
+   {
+    "name": "Surface",
+    "id": "Surface",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Volume",
+    "id": "Volume",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Displacement",
+    "id": "Displacement",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Thickness",
+    "id": "Thickness",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [],
+  "props": {
+   "is_active_output": {
+    "type": "BOOLEAN",
+    "default": false
+   },
+   "target": {
+    "type": "ENUM",
+    "items": [
+     "ALL",
+     "EEVEE",
+     "CYCLES"
+    ],
+    "default": "ALL"
+   }
+  }
+ },
+ "ShaderNodeOutputWorld": {
+  "inputs": [
+   {
+    "name": "Surface",
+    "id": "Surface",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Volume",
+    "id": "Volume",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [],
+  "props": {
+   "is_active_output": {
+    "type": "BOOLEAN",
+    "default": true
+   },
+   "target": {
+    "type": "ENUM",
+    "items": [
+     "ALL",
+     "EEVEE",
+     "CYCLES"
+    ],
+    "default": "ALL"
+   }
+  }
+ },
+ "ShaderNodeParticleInfo": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Index",
+    "id": "Index",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Random",
+    "id": "Random",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Age",
+    "id": "Age",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Lifetime",
+    "id": "Lifetime",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Location",
+    "id": "Location",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Size",
+    "id": "Size",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Velocity",
+    "id": "Velocity",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Angular Velocity",
+    "id": "Angular Velocity",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodePointInfo": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Radius",
+    "id": "Radius",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Random",
+    "id": "Random",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeRGB": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeRGBCurve": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "mapping": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeRGBToBW": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Val",
+    "id": "Val",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeRadialTiling": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector2D",
+    "default": [
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Sides",
+    "id": "Sides",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roundness",
+    "id": "Roundness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Segment Coordinates",
+    "id": "Segment Coordinates",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Segment ID",
+    "id": "Segment ID",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Segment Width",
+    "id": "Segment Width",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Segment Rotation",
+    "id": "Segment Rotation",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "normalize": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeRaycast": {
+  "inputs": [
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Direction",
+    "id": "Direction",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Length",
+    "id": "Length",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "",
+    "id": "__extend__",
+    "type": "NodeSocketVirtual",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Is Hit",
+    "id": "Is Hit",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Self Hit",
+    "id": "Self Hit",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Hit Distance",
+    "id": "Hit Distance",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Hit Position",
+    "id": "Hit Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Hit Normal",
+    "id": "Hit Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "",
+    "id": "__extend__",
+    "type": "NodeSocketVirtual",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "only_local": {
+    "type": "BOOLEAN",
+    "default": false
+   },
+   "sample_attribute_items": {
+    "type": "COLLECTION",
+    "default": null
+   },
+   "active_index": {
+    "type": "INT",
+    "default": 0
+   },
+   "active_item": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeScript": {
+  "inputs": [],
+  "outputs": [],
+  "props": {
+   "script": {
+    "type": "POINTER",
+    "default": null
+   },
+   "filepath": {
+    "type": "STRING",
+    "default": ""
+   },
+   "mode": {
+    "type": "ENUM",
+    "items": [
+     "INTERNAL",
+     "EXTERNAL"
+    ],
+    "default": "INTERNAL"
+   },
+   "use_auto_update": {
+    "type": "BOOLEAN",
+    "default": false
+   },
+   "bytecode": {
+    "type": "STRING",
+    "default": ""
+   },
+   "bytecode_hash": {
+    "type": "STRING",
+    "default": ""
+   }
+  }
+ },
+ "ShaderNodeSeparateColor": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Red",
+    "id": "Red",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Green",
+    "id": "Green",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Blue",
+    "id": "Blue",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "mode": {
+    "type": "ENUM",
+    "items": [
+     "RGB",
+     "HSV",
+     "HSL"
+    ],
+    "default": "RGB"
+   }
+  }
+ },
+ "ShaderNodeSeparateXYZ": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "X",
+    "id": "X",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Y",
+    "id": "Y",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Z",
+    "id": "Z",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeShaderToRGB": {
+  "inputs": [
+   {
+    "name": "Shader",
+    "id": "Shader",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeShadowRaycast": {
+  "inputs": [
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Softness",
+    "id": "Softness",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "LightIndex",
+    "id": "LightIndex",
+    "type": "NodeSocketInt",
+    "default": 0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeSqueeze": {
+  "inputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Width",
+    "id": "Width",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Center",
+    "id": "Center",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeSubsurfaceScattering": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 0.005,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Radius",
+    "id": "Radius",
+    "type": "NodeSocketVector",
+    "default": [
+     1.0,
+     0.2,
+     0.1
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.4,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "BSSRDF",
+    "id": "BSSRDF",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "falloff": {
+    "type": "ENUM",
+    "items": [
+     "BURLEY",
+     "RANDOM_WALK",
+     "RANDOM_WALK_SKIN",
+     "RANDOM_WALK_LEGACY"
+    ],
+    "default": "RANDOM_WALK"
+   }
+  }
+ },
+ "ShaderNodeTangent": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Tangent",
+    "id": "Tangent",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "direction_type": {
+    "type": "ENUM",
+    "items": [
+     "RADIAL",
+     "UV_MAP"
+    ],
+    "default": "RADIAL"
+   },
+   "axis": {
+    "type": "ENUM",
+    "items": [
+     "X",
+     "Y",
+     "Z"
+    ],
+    "default": "Z"
+   },
+   "uv_map": {
+    "type": "STRING",
+    "default": ""
+   }
+  }
+ },
+ "ShaderNodeTexBrick": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Color1",
+    "id": "Color1",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color2",
+    "id": "Color2",
+    "type": "NodeSocketColor",
+    "default": [
+     0.2,
+     0.2,
+     0.2,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Mortar",
+    "id": "Mortar",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Mortar Size",
+    "id": "Mortar Size",
+    "type": "NodeSocketFloat",
+    "default": 0.02,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Mortar Smooth",
+    "id": "Mortar Smooth",
+    "type": "NodeSocketFloat",
+    "default": 0.1,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Bias",
+    "id": "Bias",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Brick Width",
+    "id": "Brick Width",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Row Height",
+    "id": "Row Height",
+    "type": "NodeSocketFloat",
+    "default": 0.25,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "offset_frequency": {
+    "type": "INT",
+    "default": 2
+   },
+   "squash_frequency": {
+    "type": "INT",
+    "default": 2
+   },
+   "offset": {
+    "type": "FLOAT",
+    "default": 0.5
+   },
+   "squash": {
+    "type": "FLOAT",
+    "default": 1.0
+   }
+  }
+ },
+ "ShaderNodeTexChecker": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Color1",
+    "id": "Color1",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color2",
+    "id": "Color2",
+    "type": "NodeSocketColor",
+    "default": [
+     0.2,
+     0.2,
+     0.2,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeTexCoord": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Generated",
+    "id": "Generated",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Normal",
+    "id": "Normal",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "UV",
+    "id": "UV",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Object",
+    "id": "Object",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Camera",
+    "id": "Camera",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Window",
+    "id": "Window",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Reflection",
+    "id": "Reflection",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "object": {
+    "type": "POINTER",
+    "default": null
+   },
+   "from_instancer": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeTexEnvironment": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "image": {
+    "type": "POINTER",
+    "default": null
+   },
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "projection": {
+    "type": "ENUM",
+    "items": [
+     "EQUIRECTANGULAR",
+     "MIRROR_BALL"
+    ],
+    "default": "EQUIRECTANGULAR"
+   },
+   "interpolation": {
+    "type": "ENUM",
+    "items": [
+     "Linear",
+     "Closest",
+     "Cubic",
+     "Smart"
+    ],
+    "default": "Linear"
+   },
+   "image_user": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeTexGabor": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Frequency",
+    "id": "Frequency",
+    "type": "NodeSocketFloat",
+    "default": 2.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Orientation",
+    "id": "Orientation 2D",
+    "type": "NodeSocketFloatAngle",
+    "default": 0.785398,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Orientation",
+    "id": "Orientation 3D",
+    "type": "NodeSocketVectorDirection",
+    "default": [
+     1.414214,
+     1.414214,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Phase",
+    "id": "Phase",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Intensity",
+    "id": "Intensity",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "gabor_type": {
+    "type": "ENUM",
+    "items": [
+     "2D",
+     "3D"
+    ],
+    "default": "2D"
+   }
+  }
+ },
+ "ShaderNodeTexGradient": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "gradient_type": {
+    "type": "ENUM",
+    "items": [
+     "LINEAR",
+     "QUADRATIC",
+     "EASING",
+     "DIAGONAL",
+     "SPHERICAL",
+     "QUADRATIC_SPHERE",
+     "RADIAL"
+    ],
+    "default": "LINEAR"
+   }
+  }
+ },
+ "ShaderNodeTexIES": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Strength",
+    "id": "Strength",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "ies": {
+    "type": "POINTER",
+    "default": null
+   },
+   "filepath": {
+    "type": "STRING",
+    "default": ""
+   },
+   "mode": {
+    "type": "ENUM",
+    "items": [
+     "INTERNAL",
+     "EXTERNAL"
+    ],
+    "default": "INTERNAL"
+   }
+  }
+ },
+ "ShaderNodeTexImage": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "image": {
+    "type": "POINTER",
+    "default": null
+   },
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "projection": {
+    "type": "ENUM",
+    "items": [
+     "FLAT",
+     "BOX",
+     "SPHERE",
+     "TUBE"
+    ],
+    "default": "FLAT"
+   },
+   "interpolation": {
+    "type": "ENUM",
+    "items": [
+     "Linear",
+     "Closest",
+     "Cubic",
+     "Smart"
+    ],
+    "default": "Linear"
+   },
+   "projection_blend": {
+    "type": "FLOAT",
+    "default": 0.0
+   },
+   "extension": {
+    "type": "ENUM",
+    "items": [
+     "REPEAT",
+     "EXTEND",
+     "CLIP",
+     "MIRROR"
+    ],
+    "default": "REPEAT"
+   },
+   "image_user": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeTexMagic": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Distortion",
+    "id": "Distortion",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "turbulence_depth": {
+    "type": "INT",
+    "default": 2
+   }
+  }
+ },
+ "ShaderNodeTexNoise": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "W",
+    "id": "W",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Detail",
+    "id": "Detail",
+    "type": "NodeSocketFloat",
+    "default": 2.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Lacunarity",
+    "id": "Lacunarity",
+    "type": "NodeSocketFloat",
+    "default": 2.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Offset",
+    "id": "Offset",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Gain",
+    "id": "Gain",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Distortion",
+    "id": "Distortion",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "noise_dimensions": {
+    "type": "ENUM",
+    "items": [
+     "1D",
+     "2D",
+     "3D",
+     "4D"
+    ],
+    "default": "3D"
+   },
+   "noise_type": {
+    "type": "ENUM",
+    "items": [
+     "MULTIFRACTAL",
+     "RIDGED_MULTIFRACTAL",
+     "HYBRID_MULTIFRACTAL",
+     "FBM",
+     "HETERO_TERRAIN"
+    ],
+    "default": "FBM"
+   },
+   "normalize": {
+    "type": "BOOLEAN",
+    "default": true
+   }
+  }
+ },
+ "ShaderNodeTexSky": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "sky_type": {
+    "type": "ENUM",
+    "items": [
+     "SINGLE_SCATTERING",
+     "MULTIPLE_SCATTERING",
+     "PREETHAM",
+     "HOSEK_WILKIE"
+    ],
+    "default": "MULTIPLE_SCATTERING"
+   },
+   "sun_disc": {
+    "type": "BOOLEAN",
+    "default": true
+   },
+   "sun_size": {
+    "type": "FLOAT",
+    "default": 0.009512
+   },
+   "sun_intensity": {
+    "type": "FLOAT",
+    "default": 1.0
+   },
+   "sun_elevation": {
+    "type": "FLOAT",
+    "default": 0.261799
+   },
+   "sun_rotation": {
+    "type": "FLOAT",
+    "default": 0.0
+   },
+   "altitude": {
+    "type": "FLOAT",
+    "default": 100.0
+   },
+   "air_density": {
+    "type": "FLOAT",
+    "default": 1.0
+   },
+   "aerosol_density": {
+    "type": "FLOAT",
+    "default": 1.0
+   },
+   "ozone_density": {
+    "type": "FLOAT",
+    "default": 1.0
+   },
+   "sun_direction": {
+    "type": "FLOAT",
+    "default": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "turbidity": {
+    "type": "FLOAT",
+    "default": 2.2
+   },
+   "ground_albedo": {
+    "type": "FLOAT",
+    "default": 0.3
+   }
+  }
+ },
+ "ShaderNodeTexVoronoi": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "W",
+    "id": "W",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Detail",
+    "id": "Detail",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Roughness",
+    "id": "Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Lacunarity",
+    "id": "Lacunarity",
+    "type": "NodeSocketFloat",
+    "default": 2.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Smoothness",
+    "id": "Smoothness",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Exponent",
+    "id": "Exponent",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Randomness",
+    "id": "Randomness",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Distance",
+    "id": "Distance",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Position",
+    "id": "Position",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "W",
+    "id": "W",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Radius",
+    "id": "Radius",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "voronoi_dimensions": {
+    "type": "ENUM",
+    "items": [
+     "1D",
+     "2D",
+     "3D",
+     "4D"
+    ],
+    "default": "3D"
+   },
+   "distance": {
+    "type": "ENUM",
+    "items": [
+     "EUCLIDEAN",
+     "MANHATTAN",
+     "CHEBYCHEV",
+     "MINKOWSKI"
+    ],
+    "default": "EUCLIDEAN"
+   },
+   "feature": {
+    "type": "ENUM",
+    "items": [
+     "F1",
+     "F2",
+     "SMOOTH_F1",
+     "DISTANCE_TO_EDGE",
+     "N_SPHERE_RADIUS"
+    ],
+    "default": "F1"
+   },
+   "normalize": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeTexWave": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 5.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Distortion",
+    "id": "Distortion",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Detail",
+    "id": "Detail",
+    "type": "NodeSocketFloat",
+    "default": 2.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Detail Scale",
+    "id": "Detail Scale",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Detail Roughness",
+    "id": "Detail Roughness",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Phase Offset",
+    "id": "Phase Offset",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "texture_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "color_mapping": {
+    "type": "POINTER",
+    "default": null
+   },
+   "wave_type": {
+    "type": "ENUM",
+    "items": [
+     "BANDS",
+     "RINGS"
+    ],
+    "default": "BANDS"
+   },
+   "bands_direction": {
+    "type": "ENUM",
+    "items": [
+     "X",
+     "Y",
+     "Z",
+     "DIAGONAL"
+    ],
+    "default": "X"
+   },
+   "rings_direction": {
+    "type": "ENUM",
+    "items": [
+     "X",
+     "Y",
+     "Z",
+     "SPHERICAL"
+    ],
+    "default": "X"
+   },
+   "wave_profile": {
+    "type": "ENUM",
+    "items": [
+     "SIN",
+     "SAW",
+     "TRI"
+    ],
+    "default": "SIN"
+   }
+  }
+ },
+ "ShaderNodeTexWhiteNoise": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "W",
+    "id": "W",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "noise_dimensions": {
+    "type": "ENUM",
+    "items": [
+     "1D",
+     "2D",
+     "3D",
+     "4D"
+    ],
+    "default": "3D"
+   }
+  }
+ },
+ "ShaderNodeTree": {
+  "error": "Error: Node type ShaderNodeTree undefined\n"
+ },
+ "ShaderNodeUVAlongStroke": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "UV",
+    "id": "UV",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "use_tips": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeUVMap": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "UV",
+    "id": "UV",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "from_instancer": {
+    "type": "BOOLEAN",
+    "default": false
+   },
+   "uv_map": {
+    "type": "STRING",
+    "default": ""
+   }
+  }
+ },
+ "ShaderNodeValToRGB": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "color_ramp": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeValue": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeVectorCurve": {
+  "inputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "mapping": {
+    "type": "POINTER",
+    "default": null
+   }
+  }
+ },
+ "ShaderNodeVectorDisplacement": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Midlevel",
+    "id": "Midlevel",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 0.01,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Displacement",
+    "id": "Displacement",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "space": {
+    "type": "ENUM",
+    "items": [
+     "TANGENT",
+     "OBJECT",
+     "WORLD"
+    ],
+    "default": "TANGENT"
+   }
+  }
+ },
+ "ShaderNodeVectorMath": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Vector",
+    "id": "Vector_001",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Vector",
+    "id": "Vector_002",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Scale",
+    "id": "Scale",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Value",
+    "id": "Value",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "props": {
+   "operation": {
+    "type": "ENUM",
+    "items": [
+     "ADD",
+     "SUBTRACT",
+     "MULTIPLY",
+     "DIVIDE",
+     "MULTIPLY_ADD",
+     "CROSS_PRODUCT",
+     "PROJECT",
+     "REFLECT",
+     "REFRACT",
+     "FACEFORWARD",
+     "DOT_PRODUCT",
+     "DISTANCE",
+     "LENGTH",
+     "SCALE",
+     "NORMALIZE",
+     "ABSOLUTE",
+     "POWER",
+     "SIGN",
+     "MINIMUM",
+     "MAXIMUM",
+     "ROUND",
+     "FLOOR",
+     "CEIL",
+     "FRACTION",
+     "MODULO",
+     "WRAP",
+     "SNAP",
+     "SINE",
+     "COSINE",
+     "TANGENT"
+    ],
+    "default": "ADD"
+   }
+  }
+ },
+ "ShaderNodeVectorRotate": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": true,
+    "enabled": true
+   },
+   {
+    "name": "Center",
+    "id": "Center",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Axis",
+    "id": "Axis",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Angle",
+    "id": "Angle",
+    "type": "NodeSocketFloatAngle",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Rotation",
+    "id": "Rotation",
+    "type": "NodeSocketVectorEuler",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "rotation_type": {
+    "type": "ENUM",
+    "items": [
+     "AXIS_ANGLE",
+     "X_AXIS",
+     "Y_AXIS",
+     "Z_AXIS",
+     "EULER_XYZ"
+    ],
+    "default": "AXIS_ANGLE"
+   },
+   "invert": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ },
+ "ShaderNodeVectorTransform": {
+  "inputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "LightIndex",
+    "id": "LightIndex",
+    "type": "NodeSocketInt",
+    "default": 0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Vector",
+    "id": "Vector",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "vector_type": {
+    "type": "ENUM",
+    "items": [
+     "POINT",
+     "VECTOR",
+     "NORMAL"
+    ],
+    "default": "VECTOR"
+   },
+   "convert_from": {
+    "type": "ENUM",
+    "items": [
+     "WORLD",
+     "OBJECT",
+     "CAMERA",
+     "LIGHT"
+    ],
+    "default": "WORLD"
+   },
+   "convert_to": {
+    "type": "ENUM",
+    "items": [
+     "WORLD",
+     "OBJECT",
+     "CAMERA",
+     "LIGHT"
+    ],
+    "default": "OBJECT"
+   }
+  }
+ },
+ "ShaderNodeVertexColor": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "layer_name": {
+    "type": "STRING",
+    "default": ""
+   }
+  }
+ },
+ "ShaderNodeVolumeAbsorption": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Density",
+    "id": "Density",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Volume",
+    "id": "Volume",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeVolumeCoefficients": {
+  "inputs": [
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Absorption Coefficients",
+    "id": "Absorption Coefficients",
+    "type": "NodeSocketVector",
+    "default": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Scatter Coefficients",
+    "id": "Scatter Coefficients",
+    "type": "NodeSocketVector",
+    "default": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.33,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Backscatter",
+    "id": "Backscatter",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.1,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Diameter",
+    "id": "Diameter",
+    "type": "NodeSocketFloat",
+    "default": 20.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Emission Coefficients",
+    "id": "Emission Coefficients",
+    "type": "NodeSocketVector",
+    "default": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Volume",
+    "id": "Volume",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "phase": {
+    "type": "ENUM",
+    "items": [
+     "HENYEY_GREENSTEIN",
+     "FOURNIER_FORAND",
+     "DRAINE",
+     "RAYLEIGH",
+     "MIE"
+    ],
+    "default": "HENYEY_GREENSTEIN"
+   }
+  }
+ },
+ "ShaderNodeVolumeInfo": {
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Density",
+    "id": "Density",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Flame",
+    "id": "Flame",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Temperature",
+    "id": "Temperature",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeVolumePrincipled": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.5,
+     0.5,
+     0.5,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Color Attribute",
+    "id": "Color Attribute",
+    "type": "NodeSocketString",
+    "default": "",
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Density",
+    "id": "Density",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Density Attribute",
+    "id": "Density Attribute",
+    "type": "NodeSocketString",
+    "default": "density",
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Absorption Color",
+    "id": "Absorption Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Emission Strength",
+    "id": "Emission Strength",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Emission Color",
+    "id": "Emission Color",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Blackbody Intensity",
+    "id": "Blackbody Intensity",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Blackbody Tint",
+    "id": "Blackbody Tint",
+    "type": "NodeSocketColor",
+    "default": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Temperature",
+    "id": "Temperature",
+    "type": "NodeSocketFloatColorTemperature",
+    "default": 1000.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Temperature Attribute",
+    "id": "Temperature Attribute",
+    "type": "NodeSocketString",
+    "default": "temperature",
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Volume",
+    "id": "Volume",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeVolumeScatter": {
+  "inputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Density",
+    "id": "Density",
+    "type": "NodeSocketFloat",
+    "default": 1.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "Anisotropy",
+    "id": "Anisotropy",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   },
+   {
+    "name": "IOR",
+    "id": "IOR",
+    "type": "NodeSocketFloatFactor",
+    "default": 1.33,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Backscatter",
+    "id": "Backscatter",
+    "type": "NodeSocketFloatFactor",
+    "default": 0.1,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Alpha",
+    "id": "Alpha",
+    "type": "NodeSocketFloat",
+    "default": 0.5,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Diameter",
+    "id": "Diameter",
+    "type": "NodeSocketFloat",
+    "default": 20.0,
+    "hide_value": false,
+    "enabled": false
+   },
+   {
+    "name": "Weight",
+    "id": "Weight",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": false
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Volume",
+    "id": "Volume",
+    "type": "NodeSocketShader",
+    "default": null,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "phase": {
+    "type": "ENUM",
+    "items": [
+     "HENYEY_GREENSTEIN",
+     "FOURNIER_FORAND",
+     "DRAINE",
+     "RAYLEIGH",
+     "MIE"
+    ],
+    "default": "HENYEY_GREENSTEIN"
+   }
+  }
+ },
+ "ShaderNodeWavelength": {
+  "inputs": [
+   {
+    "name": "Wavelength",
+    "id": "Wavelength",
+    "type": "NodeSocketFloatWavelength",
+    "default": 500.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Color",
+    "id": "Color",
+    "type": "NodeSocketColor",
+    "default": [
+     0.8,
+     0.8,
+     0.8,
+     1.0
+    ],
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {}
+ },
+ "ShaderNodeWireframe": {
+  "inputs": [
+   {
+    "name": "Size",
+    "id": "Size",
+    "type": "NodeSocketFloat",
+    "default": 0.01,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "outputs": [
+   {
+    "name": "Factor",
+    "id": "Fac",
+    "type": "NodeSocketFloat",
+    "default": 0.0,
+    "hide_value": false,
+    "enabled": true
+   }
+  ],
+  "props": {
+   "use_pixel_size": {
+    "type": "BOOLEAN",
+    "default": false
+   }
+  }
+ }
+}

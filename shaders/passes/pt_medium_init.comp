@@ -1,0 +1,30 @@
+#version 460
+// VARIANT QUEUE -DQUEUE=1
+// Media around the start of every camera path: the world volume plus every object the camera is inside of. A closed object contains the ray's start
+// exactly when the first crossing with it leaves it.
+#define VOL_WALK 1
+#include "lib/common.glsl"
+#include "lib/volume.glsl"
+#include "lib/path.glsl"
+#ifdef QUEUE // around the start of every queued path, wherever it begins. p[2] queue, p[3] counters ; u[1]: 1 = only camera rays meet media
+layout(local_size_x = 64) in;
+#else
+layout(local_size_x = 8, local_size_y = 8) in;
+#endif
+void main() { // p[1] paths, p[6] stacks ; u[0]: 1 = the camera may be inside an object
+#ifdef QUEUE
+    bool walk = F.vtlas != 0ul; if (QUEUE_INDEX >= U32(pc.p[3] + 4ul * CNT_CUR).v) return; uint i = U32(pc.p[2] + 4ul * QUEUE_INDEX).v; Path p = PathBuf(pc.p[1] + SZ_PATH * i).p; if (pc.u[1] != 0u && (p.flags & PF_CAMERA) == 0u) return;
+#else
+    bool walk = pc.u[0] != 0u; uvec2 q0 = gl_GlobalInvocationID.xy; if (q0.x >= F.width || q0.y >= F.height) return; uint i = q0.y * F.width + q0.x; Path p = PathBuf(pc.p[1] + SZ_PATH * i).p;
+#endif
+    stClear(); if (F.worldVolume != NONE) stCross(F.worldVolume, true);
+    if (walk && maxc(p.T) > 0.0 && finite3(p.O) && finite3(p.D) && dot(p.D, p.D) > 0.5 && finite1(p.tmin) && p.tmin < T_INF) {
+        const uint M = 32u; uint E[M]; float A[M]; bool leave[M]; uint m = 0u, n = 0u; rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(F.vtlas), gl_RayFlagsNoOpaqueEXT, 255u, p.O, p.tmin, p.D, T_INF);
+        while (rayQueryProceedEXT(q)) {
+            if (++n > WALK_MAX) { rayQueryTerminateEXT(q); break; } uint e = volOf(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)); if (e == NONE) continue;
+            float t = rayQueryGetIntersectionTEXT(q, false); bool lv = !rayQueryGetIntersectionFrontFaceEXT(q, false); uint k = 0u; for (; k < m; k++) if (E[k] == e) break; if (k == m) { if (m == M) continue; E[m] = e; A[m] = T_INF; m++; } if (t < A[k]) { A[k] = t; leave[k] = lv; }
+        }
+        for (uint k = 0u; k < m; k++) if (leave[k]) stCross(E[k], true);
+    }
+    stStore(pc.p[6] + SZ_STACK * i);
+}

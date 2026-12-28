@@ -1,0 +1,23 @@
+#version 460
+// Screen-space ambient occlusion with horizon search and cosine-weighted visibility (Jimenez et al. 2016, "Practical Realtime Strategies for
+// Accurate Indirect Occlusion"), written from the paper. p[0] hits ; p[1] out vec4 (world bent normal, visibility)
+#include "lib/surface.glsl"
+#include "lib/screen.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= int(F.width) || px.y >= int(F.height)) return; uint64_t o = pc.p[1] + 16ul * uint64_t(px.y * int(F.width) + px.x); HitRec h = hitAt(pc.p[0], px); if (h.inst == NONE || h.inst >= F.instanceCount) { RwV4(o).v = vec4(0, 0, 0, 1); return; }
+    CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0); ShadeData s = loadSurface(h.inst, h.prim, h.bary, r.D, h.t, 0.0, 0.0); vec3 V = -r.D, N = s.Ng; float z = viewDepth(px, h.t), R = max(F.aoDistance, 1e-4);
+    float pr = R / (F.cam.type == CAM_ORTHO ? 1.0 : z) * float(F.width) / (F.cam.frustum.y - F.cam.frustum.x); if (pr < 1.5) { RwV4(o).v = vec4(N, 1); return; } pr = min(pr, 0.35 * float(F.width));
+    float nz = fract(ign(vec2(px)) + 0.61803398875 * float(F.sampleIndex)), nr = fract(ign(vec2(px.yx) + 37.0) + 0.7548776662 * float(F.sampleIndex)); const uint SL = 3u, ST = 6u; float vis = 0.0; vec3 bent = vec3(0);
+    for (uint k = 0u; k < SL; k++) {
+        float ph = PI * (float(k) + nz) / float(SL); vec2 dir = vec2(cos(ph), sin(ph)); vec3 dw = xfVec(F.cam.toWorld, vec3(dir, 0)); vec3 T = safeNormalize(dw - V * dot(dw, V), N), ax = cross(T, V), pn = N - ax * dot(N, ax); float ln = length(pn); if (ln < 1e-4) continue;
+        float cn = clamp(dot(pn, V) / ln, -1.0, 1.0), n = (dot(pn, T) >= 0.0 ? 1.0 : -1.0) * acos(cn); vec2 hc = vec2(cos(n - PI * 0.5), cos(n + PI * 0.5)); // [0]: -T side, [1]: +T side
+        for (int sd = 0; sd < 2; sd++) for (uint j = 0u; j < ST; j++) {
+            float f = (float(j) + nr) / float(ST); ivec2 q = px + ivec2(round(dir * (sd == 0 ? -1.0 : 1.0) * (1.0 + pr * f * f))); if (any(lessThan(q, ivec2(0))) || q.x >= int(F.width) || q.y >= int(F.height)) break;
+            HitRec g = hitAt(pc.p[0], q); if (g.inst == NONE) continue; vec3 d = pixelToWorld(q, g.t) - s.P; float l = length(d); if (l < 1e-6) continue; float c = dot(d / l, V), w = saturate(1.0 - (l - 0.4 * R) / (0.6 * R)); hc[sd] = max(hc[sd], mix(hc[sd], c, w));
+        }
+        float h0 = n + max(-acos(clamp(hc.x, -1.0, 1.0)) - n, -PI * 0.5), h1 = n + min(acos(clamp(hc.y, -1.0, 1.0)) - n, PI * 0.5);
+        vis += ln * 0.25 * ((cn + 2.0 * h0 * sin(n) - cos(2.0 * h0 - n)) + (cn + 2.0 * h1 * sin(n) - cos(2.0 * h1 - n))); float b = 0.5 * (h0 + h1); bent += T * sin(b) + V * cos(b);
+    }
+    RwV4(o).v = vec4(safeNormalize(bent, N), clamp(vis / float(SL), 0.03, 1.0));
+}

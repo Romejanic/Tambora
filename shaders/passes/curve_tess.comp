@@ -1,0 +1,66 @@
+#version 460
+// Curves on the GPU. Control points -> rings (centre line table used by raster, ray hits and shading) -> triangles or boxes for the BLAS.
+// VARIANT ATTR -DATTR=1
+// VARIANT FRAME -DFRAME=1
+// VARIANT BUILD -DBUILD=1
+// default: one invocation per control point writes the rings of the span that starts there ; ATTR: same for one attribute (p[1] source, p[2] target, u[0] components)
+// FRAME: one per curve, rotation minimising frames ; BUILD: u[1] = 0 ring vertices, 1 triangle indices, 2 sphere boxes
+#include "lib/common.glsl"
+#include "shared/curve_types.h"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer TessRef { CurveTess c; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer RwCurve { CurveVtx c; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer RwU3 { uvec3 v; };
+#define C TessRef(pc.p[0]).c
+uint u32(uint64_t a, uint i) { return U32(a + 4ul * i).v; }
+float f32(uint64_t a, uint i) { return F32(a + 4ul * i).v; }
+vec3 v3(uint64_t a, uint i) { return V3(a + 12ul * i).v; }
+
+// Catmull-Rom through (a) b c (d), ends doubled ; linear for straight cones
+vec4 evalSpan(vec4 a, vec4 b, vec4 c, vec4 d, float u, out vec3 dp) {
+    if (C.linear != 0u) { dp = c.xyz - b.xyz; return mix(b, c, u); }
+    vec4 k1 = c - a, k2 = 2.0 * a - 5.0 * b + 4.0 * c - d, k3 = -a + 3.0 * b - 3.0 * c + d; vec4 p = 0.5 * (2.0 * b + u * (k1 + u * (k2 + u * k3)));
+    dp = 0.5 * (k1 + u * (2.0 * k2 + 3.0 * u * k3)).xyz; if (dot(dp, dp) <= 1e-12 * dot(c.xyz - b.xyz, c.xyz - b.xyz)) dp = c.xyz - b.xyz; p.w = max(p.w, 0.0); return p;
+}
+void main() {
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 65536u; // rows of 1024 groups
+#if defined(BUILD)
+    if (pc.u[1] == 2u) { if (i >= C.pointCount) return; vec3 p = mix(v3(C.pos, i), v3(C.posNext, i), C.time); float r = f32(C.curve, i); RwV3(C.verts + 24ul * i).v = p - r; RwV3(C.verts + 24ul * i + 12ul).v = p + r; return; }
+    uint N = C.sides == 0u ? 4u : C.sides;
+    if (pc.u[1] == 0u) {
+        if (i >= C.ringCount) return; CurveVtx v = RwCurve(C.curve + 20ul * i).c; vec3 p = mix(v3(C.pos, i), v3(C.posNext, i), C.time), X, Y; basis(unpackN(v.tangent), X, Y);
+        for (uint j = 0u; j < N; j++) { float a = v.frame + TWO_PI * float(j) / float(N); RwV3(C.verts + 12ul * (uint64_t(i) * N + j)).v = p + (X * cos(a) + Y * sin(a)) * (v.radius * C.kappa); }
+        return;
+    }
+    if (i >= C.segCount) return; uint a = u32(C.idx, 3u * i) * N, b = a + N;
+    if (C.sides == 0u) { uint64_t o = C.inds + 48ul * i; for (uint k = 0u; k < 2u; k++, o += 24ul) { RwU3(o).v = uvec3(a + k, b + k, b + k + 2u); RwU3(o + 12ul).v = uvec3(a + k, b + k + 2u, a + k + 2u); } }
+    else { uint64_t o = C.inds + 24ul * N * i; for (uint j = 0u; j < N; j++, o += 24ul) { uint k = (j + 1u) % N; RwU3(o).v = uvec3(a + j, a + k, b + k); RwU3(o + 12ul).v = uvec3(a + j, b + k, b + j); } } // counter-clockwise from outside
+#elif defined(FRAME)
+    if (i >= C.curveCount) return; uint p0 = u32(C.offsets, i), p1 = u32(C.offsets, i + 1u); if (p1 <= p0) return; uint r0 = u32(C.firstRing, p0), r1 = p1 < C.pointCount ? u32(C.firstRing, p1) : C.ringCount;
+    r1 = min(r1, r0 + 65536u); vec3 x, y, T, P; CurveVtx v = RwCurve(C.curve + 20ul * r0).c; T = unpackN(v.tangent); P = v3(C.pos, r0); basis(T, x, y); float a0 = TWO_PI * u01(hash32(i)); /* turned by chance: a polygon's width depends on its angle, parallel strands must not all err alike */ vec3 R = x * cos(a0) + y * sin(a0); RwCurve(C.curve + 20ul * r0).c.frame = a0;
+    for (uint r = r0 + 1u; r < r1; r++) { // double reflection (Wang et al. 2008), bounded: rings past the limit keep basis(tangent)
+        RwCurve q = RwCurve(C.curve + 20ul * r); vec3 T1 = unpackN(q.c.tangent), P1 = v3(C.pos, r), v1 = P1 - P; float c1 = dot(v1, v1); vec3 RL = R, TL = T;
+        if (c1 > 0.0) { RL -= v1 * (2.0 / c1 * dot(v1, R)); TL -= v1 * (2.0 / c1 * dot(v1, T)); }
+        vec3 v2 = T1 - TL; float c2 = dot(v2, v2); R = c2 > 1e-12 ? RL - v2 * (2.0 / c2 * dot(v2, RL)) : RL; basis(T1, x, y); R = safeNormalize(R - T1 * dot(R, T1), x); q.c.frame = atan(dot(R, y), dot(R, x)); T = T1; P = P1;
+    }
+#else
+    if (i >= C.pointCount) return; uint cv = u32(C.curveOf, i), p0 = u32(C.offsets, cv), p1 = u32(C.offsets, cv + 1u), first = u32(C.firstRing, i), end = i + 1u < C.pointCount ? u32(C.firstRing, i + 1u) : C.ringCount;
+    uint cap = C.linear != 0u && p1 - p0 > 1u ? CURVE_CAP : 0u, n = end - first, i1 = min(i + 1u, p1 - 1u); bool head = i == p0, tail = i == p1 - 1u; uint lead = head ? cap : 0u, spans = tail ? 1u : n - lead;
+#ifdef ATTR
+    uint nc = pc.u[0]; for (uint k = 0u; k < n; k++) { float u = tail || k < lead ? 0.0 : float(k - lead) / float(spans); for (uint c = 0u; c < nc; c++) RwF32(pc.p[2] + 4ul * (uint64_t(first + k) * nc + c)).v = mix(f32(pc.p[1], i * nc + c), f32(pc.p[1], i1 * nc + c), u); }
+#else
+    uint a = max(i, p0 + 1u) - 1u, d = min(i + 2u, p1 - 1u); uint base = i, b1 = i1; if (tail && i > p0) { base = i - 1u; b1 = i; a = max(base, p0 + 1u) - 1u; d = i; } // the last ring ends the last span
+    vec4 K[4] = vec4[4](vec4(v3(C.points, a), f32(C.radii, a)), vec4(v3(C.points, base), f32(C.radii, base)), vec4(v3(C.points, b1), f32(C.radii, b1)), vec4(v3(C.points, d), f32(C.radii, d)));
+    vec4 M[4] = K; if (C.pointsNext != 0ul) { M[0].xyz = v3(C.pointsNext, a); M[1].xyz = v3(C.pointsNext, base); M[2].xyz = v3(C.pointsNext, b1); M[3].xyz = v3(C.pointsNext, d); }
+    float it0 = f32(C.intercept, i), it1 = f32(C.intercept, i1); uint mat = C.materials != 0ul ? u32(C.materials, cv) : 0u;
+    for (uint k = 0u; k < n; k++) {
+        float u = tail ? 1.0 : k < lead ? 0.0 : float(k - lead) / float(spans), capA = -1.0; if (k < lead) capA = float(lead - k) / float(CURVE_CAP); if (tail && cap > 0u && k > 0u) capA = float(k) / float(CURVE_CAP);
+        vec3 dp, dq; vec4 p = evalSpan(K[0], K[1], K[2], K[3], u, dp), q = evalSpan(M[0], M[1], M[2], M[3], u, dq); dp = safeNormalize(dp, vec3(0, 0, 1)); dq = safeNormalize(dq, dp); CurveVtx v; v.radius = p.w;
+        if (C.linear != 0u && head == false && k == 0u && !tail) { vec3 e = safeNormalize(K[1].xyz - K[0].xyz, dp); dp = safeNormalize(dp + e, dp); } // joint: rings halve the angle
+        if (capA >= 0.0) { float s = sin(capA * PI * 0.5), c = cos(capA * PI * 0.5); float g = tail ? 1.0 : -1.0; p.xyz += dp * (g * s * p.w); q.xyz += dq * (g * s * p.w); v.radius = p.w * max(c, 0.0); if (capA >= 1.0) v.radius = 0.0; }
+        v.tangent = packN(dp); v.intercept = tail || k < lead ? it0 : mix(it0, it1, u); v.curve = cv; v.frame = 0.0; uint r = first + k; RwCurve(C.curve + 20ul * r).c = v; RwV3(C.pos + 12ul * r).v = p.xyz; if (C.posNext != C.pos) RwV3(C.posNext + 12ul * r).v = q.xyz;
+        if (!(tail && k + 1u == n)) { uint s = r - cv; RwU3(C.idx + 12ul * s).v = uvec3(r, r + 1u, r + 1u); RwU32(C.triMat + 4ul * s).v = min(mat, 0xffffu); } // every curve has one segment fewer than rings
+    }
+#endif
+#endif
+}

@@ -1,0 +1,135 @@
+#version 460
+// Tier 0 media: one ray march per half resolution pixel, no ray queries (shadow maps and volShadow instead). Homogeneous stretches take one exact row of the
+// table, heterogeneous ones are cut into jittered steps. Every light of the frame then gets its own stratified positions along the ray, half equiangular, half
+// in proportion to what reaches the camera. Single scattering is exact, more volume bounces are approximated. All jitter averages out over frames.
+// VARIANT RQ -DRQ=1
+// VARIANT FILL -DRQ=1 -DFILL=1
+// VARIANT DIM -DRQ=1 -DFILL=1 -DDIM=1
+// p[0] hits, p[1] crossing lists (vol_kbuf.frag), p[2] result ; RQ: crossings come from ray queries (panoramic cameras)
+// FILL: tiers 1 and 2, full resolution: lays the result over the picture; a pixel without a neighbour at its depth (edges, transparency that is decided
+// per pixel) marches its own ray. Emission only. DIM: real time of tiers 1 and 2 with media that absorb or scatter:
+// RT.medT gets what they leave of the surface, RT.glow their own light; rt_compose puts them over the filtered picture.
+#define VOL_EVAL 1
+#ifdef RQ
+#define VOL_WALK 1
+#endif
+#include "lib/common.glsl"
+#include "lib/volume.glsl"
+#include "lib/phase.glsl"
+#include "lib/lights.glsl"
+#include "lib/adaptive.glsl"
+#include "lib/screen.glsl"
+#include "lib/shadow_map.glsl"
+#include "lib/path.glsl"
+#ifdef FILL
+#ifdef DIM
+#include "lib/reservoir.glsl"
+#endif
+#endif
+#include "lib/equiangular.glsl"
+#include "lib/volume_shadow.glsl"
+#include "lib/volume_upsample.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer T0Ref { T0Light l; };
+const uint VK_MAX = 12u, ROWS = 48u, HSTEPS = 30u, LSAMPLES = 64u;
+float xT[VK_MAX]; uint xE[VK_MAX]; uint xN = 0u;
+float rT0[ROWS], rD[ROWS], rW[ROWS]; vec3 rTr[ROWS], rSt[ROWS], rSs[ROWS]; uint rPh[ROWS]; vec2 rPar[ROWS]; uint rN = 0u; // rows: start, length, running weight ; transmittance at the start, extinction, scattering, phase function
+void put(float t, uint e) { if (xN == VK_MAX) return; uint k = xN; for (; k > 0u && t < xT[k - 1u]; k--) { xT[k] = xT[k - 1u]; xE[k] = xE[k - 1u]; } xT[k] = t; xE[k] = e; xN++; }
+float tap(uint first, uint count, vec3 P) { // one shadow map sample; outside every tile: lit
+    for (uint i = 0u; i < count; i++) {
+        ShadowTile t = ShadowTileRef(F.shadowTiles + 96ul * (first + i)).t; vec3 p = xfPoint(t.view, P); float d = -p.z; if (t.kind == 0u && d <= t.nearZ) { if (count == 1u) return 1.0; continue; }
+        vec2 uv = p.xy * t.proj.xy / (t.kind == 0u ? d : 1.0) * 0.5 + 0.5; if (minc(vec3(uv, 1)) < 0.001 || maxc(vec3(uv, 0)) > 0.999) continue; return tileDepth(t, tileFetch(t, uv)) < d - t.texelWorld * (t.kind == 0u ? d : 1.0) ? 0.0 : 1.0;
+    }
+    return 1.0;
+}
+#ifdef DIM
+#define FOG_RAYS (pc.p[5] != 0ul)
+#else
+#define FOG_RAYS (pc.p[4] != 0ul) // real time of tiers 1 and 2: rays find the light of the surroundings, also that of the sky
+#endif
+VolHalf march(ivec2 px, uint hi) {
+    HitRec h = hitAt(pc.p[0], px); CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0);
+    VolHalf o; o.L = o.E = vec3(0); o.T = vec3(1); o.W = 0.0; o.t = h.inst == NONE ? T_INF : h.t; float tB = o.t, tA = r.tmin; if (r.tmax < 0.0) return o;
+#ifdef RQ
+    walkInit(r.O, r.D, tA, T_INF); for (uint k = 0u; k < VK_MAX; k++) { float t; uint e; bool en; if (!walkNext(t, e, en)) break; if (e != NONE) put(t, e | (en ? 0x80000000u : 0u)); }
+#else
+    { ivec2 sz = volHalfSize(); uint n = min(U32(pc.p[1] + 4ul * hi).v, VK_MAX); uint64_t q = pc.p[1] + 4ul * uint(sz.x * sz.y) + 8ul * (uint64_t(hi) * VK_MAX); for (uint k = 0u; k < n; k++) put(F32(q + 8ul * k).v, U32(q + 8ul * k + 4ul).v); }
+#endif
+    stClear(); if (F.worldVolume != NONE) stCross(F.worldVolume, true); if (xN == 0u && gN == 0u) return o;
+    if (xN < VK_MAX) for (uint i = 0u; i + 1u < xN; i++) { // at a silhouette rounding can put the exit before the entry: a closed boundary that is left first and entered last, which would fill all space behind it
+        if ((xE[i] & 0x80000000u) != 0u || xE[i + 1u] != (xE[i] | 0x80000000u)) continue; bool only = true; for (uint k = 0u; k < xN; k++) if (k != i && k != i + 1u && (xE[k] & 0xffffu) == (xE[i] & 0xffffu)) only = false;
+        if (only) { xE[i] |= 0x80000000u; xE[i + 1u] &= 0x7fffffffu; }
+    }
+    for (uint i = 0u; i < xN; i++) { bool seen = false; for (uint k = 0u; k < i; k++) if ((xE[k] & 0xffffu) == (xE[i] & 0xffffu)) seen = true; if (!seen && (xE[i] & 0x80000000u) == 0u) stCross(xE[i] & 0xffffu, true); } // first crossing leaves: the ray starts inside
+    float phase = fract(ign(vec2(px)) + 0.61803398875 * float(F.sampleIndex)), jr = fract(phase * 7.0 + 0.3819660113 * float(F.sampleIndex)); uint seed = hash2(uint(px.y) * F.width + uint(px.x), F.sampleIndex ^ F.seed);
+    // ---- table of the media along the ray ----
+    float t = tA, far = min(tB, length(0.5 * (F.sceneMin + F.sceneMax) - r.O) + 3.0 * F.sceneRadius), span = max((xN > 0u ? min(far, xT[xN - 1u]) : far) - tA, 1e-6); if (F.worldVolume == NONE && xN > 0u && gN == 0u) span = max(min(far, xT[xN - 1u]) - max(tA, xT[0]), 1e-6); else if (F.worldVolume != NONE && (volRef(F.worldVolume).v.flags & VOL_HETERO) != 0u) span = far - tA;
+    vec3 Tr = vec3(1); float W = 0.0;
+    for (uint i = 0u; i <= xN; i++) {
+        float tn = i < xN ? clamp(xT[i], t, tB) : tB;
+        if (tn > t && gN > 0u && maxc(Tr) > 1e-5) {
+            volSetup(r.O, r.D); uint n = hN == 0u ? 1u : uint(clamp(ceil(min(tn - t, far) / span * float(HSTEPS)), 1.0, float(HSTEPS))); if (hN > 0u && tn > far) tn = max(far, t * 1.0001); float dt = (tn - t) / float(n);
+            for (uint j = 0u; j < n && rN < ROWS; j++) {
+                float t0 = t + dt * float(j), tp = t0 + dt * phase, tx; vec3 sA = cA, sS = cS, sE = cE, P = r.O + r.D * tp; seed = hash32(seed + 1u); float xi = u01(seed), ws = 0.0; uint ph = 0u; vec2 par = vec2(0);
+                for (uint k = 0u; k < gN; k++) { VolumeInst v = volRef(stGet(k)).v; if ((v.flags & VOL_HETERO) != 0u) continue; float w = avg3v(v.sigmaS); ws += w; if (w > 0.0 && xi * ws < w) { ph = v.phase; par = vec2(v.p0, v.p1); xi = xi * ws / w; } else if (ws > 0.0) xi = (xi * ws - w) / max(ws - w, 1e-30); }
+                gVolOne = 2u; gVolRnd = vec3(u01(hash32(seed ^ 0x9e3779b9u)), u01(hash32(seed ^ 0x7f4a7c15u)), u01(hash32(seed ^ 0x94d049bbu)));
+                for (uint k = 0u; k < hN; k++) {
+                    VolumeInst v = volRef(hE[k]).v; vec3 c = hO[k] + hD[k] * tp, res = vec3(v.resX, v.resY, v.resZ); if ((v.flags & VOL_WORLD) == 0u) { if (V2(volCellAt(v, clamp(floor(c), vec3(0), res - 1.0))).v.y <= 0.0) continue; }
+                    VolumeCoeffs q = volEval(hE[k], P, v.lo + c / v.cells, r.D, PF_CAMERA, 0u); sA += q.sigmaA; sS += q.sigmaS; sE += q.emission; float w = avg3v(q.sigmaS); ws += w; if (w > 0.0 && xi * ws < w) { ph = q.phase; par = vec2(q.p0, q.p1); xi = xi * ws / w; } else if (ws > 0.0) xi = (xi * ws - w) / max(ws - w, 1e-30);
+                }
+                vec3 sT = sA + sS, I = em1Over(sT, dt); o.E += Tr * sE * I; W += avg3v(Tr * sS * I); rT0[rN] = t0; rD[rN] = dt; rTr[rN] = Tr; rSt[rN] = sT; rSs[rN] = sS; rW[rN] = W; rPh[rN] = ph; rPar[rN] = par; rN++; Tr *= exp(-sT * min(dt, 1e20));
+            }
+        }
+        t = max(t, tn); if (i < xN) stCross(xE[i] & 0xffffu, (xE[i] & 0x80000000u) != 0u);
+    }
+    o.T = Tr; o.W = W;
+#if !defined(FILL) || defined(DIM)
+    // ---- light ----
+    bool amb = !FOG_RAYS && (F.t0Flags & 1u) == 0u && maxc(F.envAverage) > 0.0 && (F.envHidden & RAY_VOLUME) == 0u; uint nl = F.t0LightCount + (amb ? 1u : 0u), M = clamp(LSAMPLES / max(nl, 1u), 2u, 32u) & ~1u; float end = rN > 0u ? min(rT0[rN - 1u] + rD[rN - 1u], 1e9) : 0.0;
+    if (W > 0.0) for (uint k = 0u; k < nl; k++) {
+        bool env = k == F.t0LightCount; T0Light q; Light l; bool local = false; float dl = 0.0, dd = 1.0, a = rT0[0], b = end; if (!env) { q = T0Ref(F.t0Lights + 64ul * k).l; local = q.kind == 0u || q.kind == 3u; if (q.kind <= 1u) l = getLight(q.id); }
+        if (local) { dl = dot(q.q - r.O, r.D); dd = max(length(q.q - r.O - r.D * dl), max(q.size * 0.5, 1e-5 * max(1.0, abs(dl)))); if (q.kind == 0u && l.type == LIGHT_SPOT) spotRange(l, r.O, r.D, a, b); }
+        float th0 = atan((a - dl) / dd), th1 = atan((b - dl) / dd); uint Me = local && th1 > th0 ? M / 2u : 0u, Md = M - Me, row = 0u; float jk = fract(jr + 0.7548776662 * float(k));
+        for (uint j = 0u; j < M; j++) {
+            float tp, s; if (j == Me) row = 0u;
+            if (j < Me) { tp = clamp(dl + dd * tan(mix(th0, th1, (float(j) + jk) / float(Me))), a, b); while (row + 1u < rN && tp > rT0[row] + rD[row]) row++; s = tp - rT0[row]; if (s < 0.0 || s > rD[row]) continue; }
+            else { float u = (float(j - Me) + jk) / float(Md) * W; while (row + 1u < rN && u >= rW[row]) row++; float w0 = row > 0u ? rW[row - 1u] : 0.0, x = clamp((u - w0) / max(rW[row] - w0, 1e-30), 0.0, 0.999999), c = avg3v(rSt[row]), m = c * rD[row]; s = m < 1e-4 ? x * rD[row] : -log(1.0 - x * em1(m)) / c; tp = rT0[row] + s; }
+            float c = avg3v(rSt[row]), m = c * rD[row], w0 = row > 0u ? rW[row - 1u] : 0.0, pd = (rW[row] - w0) / W * (m < 1e-4 ? 1.0 / rD[row] : c * exp(-c * s) / em1(m)), pe = Me > 0u && tp >= a && tp <= b ? dd / ((dd * dd + sqr(tp - dl)) * (th1 - th0)) : 0.0, pdf = float(Me) * pe + float(Md) * pd; if (!(pdf > 0.0)) continue;
+            vec3 P = r.O + r.D * tp, wi, E; float d = T_INF, vis = 1.0, f = 0.0, sj = fract(jk + 0.5698402910 * float(j));
+            if (env) { wi = normalize(vec3(sj * 0.2, 0.1, 1.0)); E = F.envAverage; f = 1.0; } // few frames: unoccluded mean sky, dimmed by the media above
+            else {
+                if (q.kind == 0u) { vec3 v = q.q - P; float d2 = dot(v, v); d = sqrt(d2); wi = v / max(d, 1e-9); if (l.type <= LIGHT_SPOT) { E = l.radiance * lampOmega(l, d2); if (l.type == LIGHT_SPOT) E *= spotFactor(l, wi); } else { float cl = dot(-wi, l.dir); if (cl <= 0.0) continue; E = l.radiance * areaSpread(l, cl) * min(l.area * cl / max(d2, 1e-12), TWO_PI); } E *= l.factors.w; }
+                else if (q.kind == 1u) { wi = q.q; E = l.radiance * l.area * l.factors.w; } else if (q.kind == 3u) { vec3 v = q.q - P; float d2 = dot(v, v); d = sqrt(d2); wi = v / max(d, 1e-9); E = (q.pad & 2u) != 0u && dot(q.n, wi) > 0.0 ? vec3(0) : q.E * abs(dot(q.n, wi)) / max(d2, sqr(0.5 * q.size)); } else { wi = q.q; E = (F.envHidden & RAY_VOLUME) != 0u ? vec3(0) : q.E; }
+                E *= q.weight; if (maxc(E) <= 0.0) continue; f = phaseEval(rPh[row], rPar[row], dot(r.D, wi)); if (q.tileCount > 0u) vis = tap(q.firstTile, q.tileCount, P); if (vis <= 0.0) continue;
+            }
+            vec3 Ts = env || q.kind >= 2u || (l.flags & LIGHT_CAST_SHADOW) != 0u ? volShadow(P, wi, d, sj, 8u) : vec3(1); vec3 m1 = Ts * f, alb = rSs[row] / max(rSt[row], vec3(1e-30)), w = vec3(1); float q1 = 1.0;
+            for (uint n = 0u; n < min(F.volumeBounces, 4u); n++) { q1 *= 0.5; w *= 0.5 * alb; m1 += w * pow(Ts, vec3(q1)) * mix(INV_4PI, f, q1); } // further orders of scattering (Wrenninge 2013): each reaches deeper and forgets more of the direction
+            o.L += rTr[row] * exp(-rSt[row] * s) * rSs[row] * E * m1 / pdf;
+        }
+    }
+#endif
+#ifndef FILL
+    if (FOG_RAYS && W > 0.0) { // light that surfaces, glowing media and the sky send into the media: one ray from a random point of them, its light goes to rt_fog (as a factor of W)
+        uint h = hash2(hi, F.seed), row = 0u; float fi = float(F.sampleIndex); vec4 u = fract(vec4(u01(h), u01(hash32(h ^ 0x9e3779b9u)), u01(hash32(h ^ 0x7f4a7c15u)), u01(hash32(h ^ 0x94d049bbu))) + fi * vec4(0.8566748838545029, 0.7338918566271260, 0.6287067210378087, 0.5385972572236101));
+        float x = min(u.x, 0.9999999) * W; while (row + 1u < rN && x >= rW[row]) row++; float w0 = row > 0u ? rW[row - 1u] : 0.0, wr = rW[row] - w0, c = avg3v(rSt[row]), m = c * rD[row], y = clamp((x - w0) / max(wr, 1e-30), 0.0, 0.999999), s = m < 1e-4 ? y * rD[row] : -log(1.0 - y * em1(m)) / c, pd = m < 1e-4 ? 1.0 / rD[row] : c * exp(-c * s) / em1(m), tp = rT0[row] + s;
+        Path p; p.O = r.O + r.D * tp; p.D = phaseDir(r.D, phaseSample(rPh[row], rPar[row], u.y), u.z); p.T = rTr[row] * exp(-rSt[row] * s) * rSs[row] / max(wr * pd, 1e-30); p.pdf = -1.0; p.minPdf = INV_4PI; p.tmin = 0.0; p.width = r.width0 + r.spread * tp; p.spread = 0.25; p.depths = 1u; // pdf -1: the march above has counted lamps and lit surfaces
+        p.flags = PF_VOLUME | PS_AUX_DONE | CAT_VOLUME << CAT_SHIFT | 1u << 26 | (F.volumeBounces == 0u || F.maxBounces == 0u ? PS_LAST : 0u) | ((F.flags & FR_GLASS_TINTED) != 0u ? PS_GLASS_STRAIGHT : 0u); if (wr > 0.0 && finite3(p.T) && finite3(p.O)) { PathBuf(pc.p[4] + SZ_PATH * hi).p = p; uint n = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_NEXT).v, 1u); RwU32(pc.p[5] + 4ul * n).v = hi; }
+    }
+#endif
+    if (!finite3(o.L)) o.L = vec3(0); if (!finite3(o.E)) o.E = vec3(0); return o;
+}
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+#ifdef FILL
+    if (px.x >= int(F.width) || px.y >= int(F.height)) return; uint i = uint(px.y) * F.width + uint(px.x); HitRec h = hitAt(pc.p[0], px); float off; VolHalf v = volUpsample(pc.p[2], px, h.inst == NONE ? T_INF : h.t, off); if (off > 0.05) v = march(px, 0u);
+#ifdef DIM
+    if (pc.p[5] != 0ul && v.W > 0.0) { // bounced light of the media from rt_fog
+        ivec2 sz = volHalfSize(), o = volHalfPixel(ivec2(0)), q = px - o, b = ivec2(floor(vec2(q) * 0.5)); vec2 f = vec2(q) * 0.5 - vec2(b); vec4 a = vec4(0); for (int k = 0; k < 4; k++) { ivec2 c = ivec2(k & 1, k >> 1), p = clamp(b + c, ivec2(0), sz - 1); vec2 g = mix(1.0 - f, f, vec2(c)); vec4 l = V4(pc.p[5] + 16ul * uint(p.y * sz.x + p.x)).v; if (l.w > 0.0) a += vec4(l.rgb, 1) * g.x * g.y; } if (a.w > 0.0) v.L += a.rgb / a.w * v.W;
+    }
+    RwV4(RT.medT + 16ul * uint64_t(i)).v = vec4(v.T, lum(v.T)); RwV4(RT.glow + 16ul * uint64_t(i)).v = vec4(clampContribution(v.L, false) + clampContribution(v.E, false), 0); return;
+#endif
+    if (pixelDone(i)) return; vec3 E = clampContribution(v.E, false); filmAdd(i, FS_COMBINED, vec4(E, 0)); filmLight(i, FS_EMIT, E);
+#else
+    ivec2 sz = volHalfSize(); if (px.x >= sz.x || px.y >= sz.y) return; uint hi = uint(px.y * sz.x + px.x); VolHalfRef(pc.p[2] + SZ_VOLHALF * hi).h = march(volHalfPixel(px), hi);
+#endif
+}

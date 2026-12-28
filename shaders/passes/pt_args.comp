@@ -1,0 +1,12 @@
+#version 460
+// Counters -> indirect dispatch sizes; moves NEXT into CUR and clears the append counters
+#include "lib/path.glsl"
+layout(local_size_x = 1) in;
+void setArgs(uint slot, uint n) { uint64_t a = pc.p[3] + 64ul + 12ul * slot; uint g = (n + 63u) / 64u; RwU32(a).v = min(g, 1024u); RwU32(a + 4ul).v = g == 0u ? 0u : (g + 1023u) / 1024u; RwU32(a + 8ul).v = 1u; }
+void main() { // u[0]: 0 = prepare shadow dispatch, 1 = advance queue, 3 = start the shadow catcher paths, 4 = prepare subsurface dispatch
+    RwU32 n = RwU32(pc.p[3] + 4ul * CNT_NEXT), s = RwU32(pc.p[3] + 4ul * CNT_SHADOW), c = RwU32(pc.p[3] + 4ul * CNT_CUR);
+    if (pc.u[0] == 0u) { setArgs(CNT_SHADOW, s.v); return; }
+    if (pc.u[0] == 4u) { RwU32 q = RwU32(pc.p[3] + 4ul * CNT_SSS); setArgs(CNT_SSS, q.v); RwU32(pc.p[3] + 4ul * CNT_SSS_CUR).v = q.v; q.v = 0u; return; }
+    if (pc.u[0] == 3u) n.v = RwU32(pc.p[3] + 4ul * CNT_CATCHER).v;
+    c.v = n.v; setArgs(CNT_CUR, n.v); n.v = 0u; s.v = 0u;
+}

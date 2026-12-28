@@ -1,0 +1,83 @@
+#version 460
+// VARIANT BOXES -DBOXES=1
+// VARIANT TRIS -DTRIS=1
+// VARIANT COUNT -DCOUNT=1
+// VARIANT EMIT -DEMIT=1
+// Camera view: which triangles are drawn (src/render/camcull.cpp). Clusters outside the view, between the pixel centres or wholly behind something
+// go first (the plain variant), then the triangles of the others that hold no pixel centre (TRIS). COUNT and EMIT write what is left as one list
+// per instance, in the order of the mesh, so that equal depths always resolve the same way.
+#include "lib/surface.glsl"
+struct CamChunk { uint inst, box, firstTri, tris; }; // up to 64 neighbouring clusters of one instance ; box: index of the first one's bounds
+struct CamSlot { uint inst, firstChunk, chunks, firstOut; }; // one instance ; firstOut: where its part of the triangle list starts
+struct Box { vec3 lo, hi; };
+struct Cmd { uint count, instances, first, instance; };
+struct Todo { uint x, y, z, n; }; // clusters to look at: a dispatch of ROW workgroups per row, their number, then chunk * 64 + cluster of each
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer ChunkRef { CamChunk c; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer SlotRef { CamSlot s; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer BoxRef { Box b; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer MaskRef { uvec2 v; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer TodoRef { Todo t; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer CmdRef { Cmd c; };
+const uint PER = 128u, ROW = 1024u; // triangles per cluster, workgroups per row: kPer and kRow in camcull.cpp
+#ifdef BOXES // p[0] boxes ; p[1], p[2] positions at shutter open and close of a deforming mesh (the raster sees a mix of them), else 0 ; u[0] mesh ; u[1] first box ; u[2] clusters
+layout(local_size_x = 32) in;
+void main() {
+    uint c = gl_GlobalInvocationID.x; if (c >= pc.u[2]) return; Mesh m = getMesh(pc.u[0]); Box b; b.lo = vec3(3.4e38); b.hi = -b.lo;
+    for (uint k = 3u * PER * c, e = min(k + 3u * PER, 3u * m.triCount); k < e; k++) { uint v = U32(m.idx + 4ul * k).v; for (uint j = 0u; j < (pc.p[1] != 0ul ? 2u : 1u); j++) { vec3 p = V3((pc.p[1] != 0ul ? pc.p[1 + j] : m.pos) + 12ul * v).v; if (all(lessThan(abs(p), vec3(3.4e38)))) { b.lo = min(b.lo, p); b.hi = max(b.hi, p); } } }
+    BoxRef(pc.p[0] + 24ul * (pc.u[1] + c)).b = b;
+}
+#elif defined(TRIS) // p[0] chunks ; p[1] clusters to look at ; p[2] triangle masks, 4 words per cluster ; p[3] triangles per chunk
+layout(local_size_x = 128) in;
+shared uint keep[4];
+bool covers(CamChunk c, uint t) { // can the rasterizer hit a pixel centre? In doubt: yes
+    Affine M = getInst(c.inst).toWorld; Mesh m = getMesh(getInst(c.inst).mesh); uvec3 ix = triIdx(m, t); vec2 lo = vec2(3.4e38), hi = -lo, res = vec2(F.width, F.height); vec4 fr = F.cam.frustum; const bool ortho = F.cam.type == CAM_ORTHO; bool front = false, cut = false;
+    for (int j = 0; j < 3; j++) { vec3 p = xfPoint(F.worldToCam, xfPoint(M, meshPos(m, ix[j], 0.0))); float d = -p.z; front = front || d > F.cam.nearClip * 0.999; cut = cut || !(d > F.cam.nearClip * 1.001); vec2 q = ((ortho ? p.xy : p.xy / d) - fr.xz) / (fr.yw - fr.xz) * res - F.jitter; lo = min(lo, q); hi = max(hi, q); }
+    if (cut) return front; if (any(greaterThan(lo, res)) || any(lessThan(hi, vec2(0)))) return false; return !any(equal(ceil(lo - 0.51), ceil(hi - 0.49)));
+}
+void main() {
+    uint k = gl_LocalInvocationID.x, w = gl_WorkGroupID.y * ROW + gl_WorkGroupID.x; if (w >= TodoRef(pc.p[1]).t.n) return; if (k < 4u) keep[k] = 0u; barrier();
+    uint id = U32(pc.p[1] + 16ul + 4ul * w).v, t = (id & 63u) * PER + k; CamChunk c = ChunkRef(pc.p[0] + 16ul * (id >> 6)).c;
+    if (t < c.tris && covers(c, c.firstTri + t)) atomicOr(keep[k >> 5], 1u << (k & 31u)); barrier();
+    if (k == 0u) { uint n = 0u; for (uint j = 0u; j < 4u; j++) { RwU32(pc.p[2] + 16ul * id + 4ul * j).v = keep[j]; n += uint(bitCount(keep[j])); } if (n > 0u) atomicAdd(RwU32(pc.p[3] + 4ul * (id >> 6)).v, n); }
+}
+#elif defined(COUNT) // p[0] slots ; p[1] triangles per chunk ; p[2] where each chunk's part of the list starts ; p[3] draws
+layout(local_size_x = 1) in;
+void main() {
+    uint id = gl_WorkGroupID.y * ROW + gl_WorkGroupID.x; if (id >= pc.u[1]) return; CamSlot s = SlotRef(pc.p[0] + 16ul * id).s; uint at = s.firstOut;
+    for (uint c = s.firstChunk; c < s.firstChunk + s.chunks; c++) { RwU32(pc.p[2] + 4ul * c).v = at; at += U32(pc.p[1] + 4ul * c).v; }
+    CmdRef(pc.p[3] + 16ul * id).c = Cmd(3u * (at - s.firstOut), 1u, 3u * s.firstOut, id);
+}
+#elif defined(EMIT) // p[0] chunks ; p[1] cluster masks ; p[2] triangle masks ; p[3] where each chunk's part of the list starts ; p[4] the list ; u[0] first chunk
+layout(local_size_x = 64) in;
+shared uint count[64];
+void main() {
+    uint k = gl_LocalInvocationID.x, id = pc.u[0] + gl_WorkGroupID.x; uvec2 m = MaskRef(pc.p[1] + 8ul * id).v; if ((m.x | m.y) == 0u) return;
+    uvec4 t = uvec4(0); if ((m[k >> 5] >> (k & 31u) & 1u) != 0u) for (uint j = 0u; j < 4u; j++) t[j] = U32(pc.p[2] + 16ul * (64u * id + k) + 4ul * j).v;
+    ivec4 n = bitCount(t); count[k] = uint(n.x + n.y + n.z + n.w); barrier();
+    uint at = U32(pc.p[3] + 4ul * id).v, first = ChunkRef(pc.p[0] + 16ul * id).c.firstTri + k * PER; for (uint j = 0u; j < k; j++) at += count[j];
+    for (uint j = 0u; j < 4u; j++) for (uint b = t[j]; b != 0u; b &= b - 1u) RwU32(pc.p[4] + 4ul * at++).v = first + 32u * j + uint(findLSB(b));
+}
+#else // p[0] chunks ; p[1] boxes ; p[2] masks of this frame and the one before ; p[3] masks of what is still to be drawn ; p[4] smallest depths (cam_hzb.comp) ; p[5] visible clusters, p[6] those still to be drawn ; u[0] first chunk ; u[1] levels
+layout(local_size_x = 64) in;
+shared uint seen[2], old[2];
+bool visible(CamChunk c, uint k) {
+    if (k * PER >= c.tris) return false; Box b = BoxRef(pc.p[1] + 24ul * (c.box + k)).b; if (b.lo.x > b.hi.x) return false; Affine M = getInst(c.inst).toWorld, V = F.worldToCam;
+    vec3 ctr = xfPoint(V, xfPoint(M, 0.5 * (b.lo + b.hi))), h = 0.5 * (b.hi - b.lo), ex = abs(xfVec(V, vec3(M.r0.x, M.r1.x, M.r2.x))) * h.x + abs(xfVec(V, vec3(M.r0.y, M.r1.y, M.r2.y))) * h.y + abs(xfVec(V, vec3(M.r0.z, M.r1.z, M.r2.z))) * h.z;
+    ex += 1e-6 * (abs(vec3(V.r0.w, V.r1.w, V.r2.w)) + abs(vec3(M.r0.w, M.r1.w, M.r2.w)).xxx + abs(ctr)); // rounding, far from the origin
+    float n = F.cam.nearClip, f = F.cam.farClip, d0 = -ctr.z - ex.z, d1 = -ctr.z + ex.z; if (d1 < n * 0.999) return false; d0 = max(d0, n); d1 = max(d1, d0); const bool ortho = F.cam.type == CAM_ORTHO;
+    vec2 lo = ctr.xy - ex.xy, hi = ctr.xy + ex.xy; if (!ortho) { lo = min(lo / d0, lo / d1); hi = max(hi / d0, hi / d1); } // x / d is extreme at one end of the depth range
+    vec4 fr = F.cam.frustum; vec2 res = vec2(F.width, F.height); lo = (lo - fr.xz) / (fr.yw - fr.xz) * res - F.jitter; hi = (hi - fr.xz) / (fr.yw - fr.xz) * res - F.jitter; // as camProject, in pixels
+    if (!all(lessThan(abs(lo) + abs(hi), vec2(3e38)))) return true; if (any(greaterThan(lo, res + 1.0)) || any(lessThan(hi, vec2(-1)))) return false;
+    if (any(equal(ceil(lo - 0.52), ceil(hi - 0.48)))) return false; // no pixel centre
+    ivec2 last = ivec2(res) - 1, r0 = clamp(ivec2(floor(max(lo, vec2(-1)))) - 1, ivec2(0), last) >> 2, r1 = clamp(ivec2(floor(min(hi, res))) + 1, ivec2(0), last) >> 2, g = (last >> 2) + 1; uint off = 0u;
+    for (uint l = 1u; l < pc.u[1] && any(greaterThan(r1 - r0, ivec2(3))); l++) { off += uint(g.x * g.y); g = (g + 1) >> 1; r0 >>= 1; r1 >>= 1; } // the finest level where it spans at most 4 cells
+    float z = 3.4e38; for (int y = r0.y; y <= r1.y; y++) for (int x = r0.x; x <= r1.x; x++) z = min(z, F32(pc.p[4] + 4ul * (off + uint(y * g.x + x))).v);
+    float near = ortho ? (f - d0) / (f - n) + 1e-5 : n * (f - d0) / ((f - n) * d0); return !(near * 1.001 < z); // the largest depth it can have (depths are reversed)
+}
+void push(uint64_t list, uint v) { uint n = atomicAdd(TodoRef(list).t.n, 1u); RwU32(list + 16ul + 4ul * n).v = v; atomicMax(TodoRef(list).t.y, n / ROW + 1u); }
+void main() {
+    uint k = gl_LocalInvocationID.x, id = pc.u[0] + gl_WorkGroupID.x; MaskRef mask = MaskRef(pc.p[2] + 8ul * id); if (k < 2u) { seen[k] = 0u; old[k] = mask.v[k]; } barrier();
+    if (visible(ChunkRef(pc.p[0] + 16ul * id).c, k)) { atomicOr(seen[k >> 5], 1u << (k & 31u)); push(pc.p[5], 64u * id + k); if ((old[k >> 5] >> (k & 31u) & 1u) == 0u) push(pc.p[6], 64u * id + k); } barrier();
+    if (k == 0u) { uvec2 now = uvec2(seen[0], seen[1]); MaskRef(pc.p[3] + 8ul * id).v = now & ~uvec2(old[0], old[1]); mask.v = now; }
+}
+#endif

@@ -1,0 +1,25 @@
+name: Something went wrong
+description: A crash, a wrong picture, or something slow
+body:
+  - type: textarea
+    id: what
+    attributes: {label: "What happened?", description: "What did you do, and what did you see? A screenshot helps a lot."}
+    validations: {required: true}
+  - type: input
+    id: card
+    attributes: {label: Graphics card and driver version, placeholder: "RTX 3080 Ti, driver 5xx.xx"}
+    validations: {required: true}
+  - type: dropdown
+    id: system
+    attributes: {label: System, options: [Windows 11, Windows 10, Linux]}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Blender and Tambora version, placeholder: "Blender 5.3.1, Tambora 0.1.0"}
+    validations: {required: true}
+  - type: dropdown
+    id: where
+    attributes: {label: "Where does it happen?", multiple: true, options: [Viewport, "Still render (F12)", Preview Animation, Fast Animation, Installing]}
+  - type: textarea
+    id: more
+    attributes: {label: Scene and messages, description: "A small .blend file, or a link to the scene. On Windows, messages are in Window > Toggle System Console."}

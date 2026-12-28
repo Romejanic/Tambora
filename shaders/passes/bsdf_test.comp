@@ -1,0 +1,156 @@
+#version 460
+// VARIANT INTEGRATE -DMODE=0
+// VARIANT FUZZ -DMODE=1
+// VARIANT RECIPROCITY -DMODE=2
+// VARIANT IMAGE -DMODE=3
+#ifndef MODE
+#define MODE 0
+#endif
+// GPU side of tests/test_bsdf.py (C API tbTestBsdf). MODE_* below. Integration uses its own importance sampler, independent of the BSDF code.
+// push: p[0] cases, p[1] output (zeroed), u = mode, first case, case count, samples per invocation, width, height, columns, seed
+#extension GL_EXT_shader_atomic_float : require
+#define MAX_LOBES 10
+#include "lib/common.glsl"
+#include "lib/bsdf.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer AtF { float v; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer AtU { uint v; };
+struct Case { uint closure, flags; float cosO, phiO; Principled p; vec4 x; uint pad[4]; }; // 64 words. flags: 1 = seen from inside, 2 = thin transparent, 4 = Ns is the shading normal
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer CaseRef { Case c; };
+const uint HEAD = 32u, BINS = 256u; // output words per case: HEAD + 3 * BINS
+
+uint rs; uint nextU() { rs = rs * 747796405u + 2891336453u; uint w = ((rs >> ((rs >> 28) + 4u)) ^ rs) * 277803737u; return (w >> 22) ^ w; }
+float R1() { return float(nextU() >> 8) * 5.9604644775390625e-8; } vec2 R2() { return vec2(R1(), R1()); } vec3 R3() { return vec3(R1(), R1(), R1()); }
+void outAdd(uint i, float v) { if (v != 0.0) atomicAdd(AtF(pc.p[1] + 4ul * i).v, v); }
+
+void addCase(BSDF_REF Bsdf b, Case c, vec3 w, vec3 wo) { if (c.closure == CL_CHIANG) c.p.baseColor = hairSigmaFromColor(c.p.baseColor, c.x.x); bsdfAddClosure(b, c.closure, w, c.p, c.x, wo); }
+// Random rigid rotation, so that no test depends on axis-aligned frames
+mat3 frameOf(uint seed) { uint o = rs; rs = seed * 7919u + 17u; float z = 1.0 - 2.0 * R1(), p = TWO_PI * R1(), r = sqrt(1.0 - z * z), q = TWO_PI * R1(); vec3 n = vec3(r * cos(p), r * sin(p), z), t, b; basis(n, t, b); rs = o; return mat3(t * cos(q) + b * sin(q), b * cos(q) - t * sin(q), n); }
+Bsdf build(Case c, mat3 M, vec3 wo) {
+    Bsdf b; bsdfInit(b, M[2], (c.flags & 1u) == 0u); if ((c.flags & 2u) != 0u) b.flags |= BFL_THIN_TRANSPARENT; c.p.N = M * c.p.N; c.p.coatN = M * c.p.coatN; c.p.T = M * c.p.T;
+    if ((c.flags & 4u) != 0u) b.Ns = normalize(c.p.N); addCase(b, c, vec3(1), wo); return b;
+}
+
+// --- independent importance distribution: uniform sphere, cosine lobes, and heavy-tailed cones around the mirror and refraction directions ---
+struct Guide { vec3 R, T, N; float ar, at; };
+float conePdf(vec3 axis, float a, vec3 w) { float m = 0.5 * dot(w - axis, w - axis), c1 = max(2.0 - m, 1e-9), t = m / c1, a2 = a * a; return a2 / (PI * sqr(t + a2) * c1 * c1); }
+vec3 coneSample(vec3 axis, float a, vec2 u) { float t = a * a * u.x / (1.0 - u.x), s = 2.0 * sqrt(t) / (1.0 + t), p = TWO_PI * u.y; vec3 x, y; basis(axis, x, y); return normalize(x * (s * cos(p)) + y * (s * sin(p)) + axis * ((1.0 - t) / (1.0 + t))); }
+float guidePdf(Guide g, vec3 w) { float c = abs(dot(w, g.N)); return 0.2 / (4.0 * PI) + 0.1 * 0.5 * c * INV_PI + 0.15 * conePdf(g.R, g.ar, w) + 0.1 * conePdf(g.R, 4.0 * g.ar, w) + 0.1 * conePdf(g.R, 0.3, w) + 0.15 * conePdf(g.T, g.at, w) + 0.1 * conePdf(g.T, 4.0 * g.at, w) + 0.1 * conePdf(g.T, 0.3, w); }
+vec3 guideSample(Guide g) {
+    float k = R1(); vec2 u = R2(); if (k < 0.2) { float z = 1.0 - 2.0 * u.x, r = sqrt(max(0.0, 1.0 - z * z)); return vec3(r * cos(TWO_PI * u.y), r * sin(TWO_PI * u.y), z); }
+    if (k < 0.3) return sampleCosine(u, R1() < 0.5 ? g.N : -g.N);
+    if (k < 0.45) return coneSample(g.R, g.ar, u); if (k < 0.55) return coneSample(g.R, 4.0 * g.ar, u); if (k < 0.65) return coneSample(g.R, 0.3, u);
+    if (k < 0.80) return coneSample(g.T, g.at, u); if (k < 0.90) return coneSample(g.T, 4.0 * g.at, u); return coneSample(g.T, 0.3, u);
+}
+uint binOf(Guide g, vec3 Ng, vec3 w) {
+    bool up = dot(Ng, w) > 0.0; vec3 a = up ? g.R : g.T, x, y; float s = up ? g.ar : g.at; basis(a, x, y); float m = 0.5 * dot(w - a, w - a), t = m / max(2.0 - m, 1e-9), u = t / (t + s * s), p = atan(dot(y, w), dot(x, w)) / TWO_PI + 0.5;
+    return (up ? 0u : 128u) + min(uint(u * 8.0), 7u) * 16u + min(uint(p * 16.0), 15u);
+}
+vec3 sphere() { float z = 1.0 - 2.0 * R1(), p = TWO_PI * R1(), r = sqrt(max(0.0, 1.0 - z * z)); return vec3(r * cos(p), r * sin(p), z); }
+#if MODE == 0
+float binN[BINS], binE[BINS], binV[BINS];
+void integrate() {
+    uint id = pc.u[1] + gl_WorkGroupID.y; Case c = CaseRef(pc.p[0] + 256ul * id).c; mat3 M = frameOf(id); float so = sqrt(max(0.0, 1.0 - c.cosO * c.cosO)); vec3 wo = normalize(M * vec3(so * cos(c.phiO), so * sin(c.phiO), c.cosO)), Ng = M[2];
+    Bsdf b = build(c, M, wo); uint base = id * (HEAD + 3u * BINS); rs = hash2(gl_GlobalInvocationID.x, id * 31u + pc.u[7]);
+    Guide g; g.N = safeNormalize(M * c.p.N, Ng); vec3 vn = validReflectionNormal(Ng, wo, g.N); g.R = normalize(reflect(-wo, vn)); float eta = (c.flags & 1u) == 0u ? c.p.ior : 1.0 / c.p.ior; bool thin = c.closure == CL_THIN || (c.p.mode & 8u) != 0u; if (thin) eta = 1.0;
+    vec3 t = refract(-wo, vn, 1.0 / eta); g.T = dot(t, t) > 0.1 ? normalize(t) : normalize(-wo + dot(wo, vn) * vn * 0.99); float a = max(sqr(c.p.roughness), 2e-4); g.ar = a; g.at = thin ? a : clamp(a * abs(eta - 1.0) / eta, 1e-5, 1.0);
+    if (c.p.coatWeight > 0.0) g.ar = max(min(a, sqr(c.p.coatRoughness)), 2e-4); if (c.closure == CL_TOON_G || c.closure == CL_TOON_D) g.ar = g.at = max(c.x.x, 1e-3);
+    for (uint i = 0u; i < BINS; i++) binN[i] = binE[i] = binV[i] = 0.0;
+    vec3 If = vec3(0), Sf = vec3(0), Ss = vec3(0); float Ip = 0.0, Ip2 = 0.0, If2 = 0.0, Sf2 = 0.0, nv = 0.0, ns = 0.0, bad = 0.0; uint N = pc.u[3];
+    for (uint i = 0u; i < N; i++) {
+        vec3 w = guideSample(g), d; float q = guidePdf(g, w), p; vec3 f = bsdfEval(b, wo, w, p, d); if (!finite3(f) || !finite1(p)) { bad += 1.0; continue; }
+        f /= q; p /= q; If += f; If2 += sqr(avg3(f)); Ip += p; Ip2 += p * p; uint k = binOf(g, Ng, w); binE[k] += p; binV[k] += p * p;
+        BsdfSample s; if (!bsdfSample(b, wo, R3(), s)) continue; vec3 th = bsdfThroughput(s); if (!finite3(th)) { bad += 1.0; continue; }
+        if ((s.kind & (BK_SINGULAR | BK_SSS)) != 0u) { ns += 1.0; Ss += th; } else { nv += 1.0; Sf += th; Sf2 += sqr(avg3(th)); binN[binOf(g, Ng, s.wi)] += 1.0; }
+    }
+    float k = 1.0 / (float(N) * float(gl_NumWorkGroups.x * gl_WorkGroupSize.x)); vec3 d, sp, n; float r; vec3 al = bsdfAlbedo(b, wo, d, sp, r, n) + b.transparent;
+    for (uint i = 0u; i < 3u; i++) { outAdd(base + i, If[i] * k); outAdd(base + 4u + i, Sf[i] * k); outAdd(base + 8u + i, Ss[i] * k); }
+    outAdd(base + 3u, Ip * k); outAdd(base + 7u, nv * k); outAdd(base + 11u, ns * k); outAdd(base + 16u, If2 * k); outAdd(base + 17u, Ip2 * k); outAdd(base + 18u, Sf2 * k); outAdd(base + 19u, bad);
+    if (gl_GlobalInvocationID.x == 0u) { for (uint i = 0u; i < 3u; i++) outAdd(base + 12u + i, al[i]); outAdd(base + 20u, float(b.count)); outAdd(base + 21u, r); outAdd(base + 22u, dot(n, g.N)); outAdd(base + 23u, b.pickSum); }
+    for (uint i = 0u; i < BINS; i++) { outAdd(base + HEAD + i, binN[i]); outAdd(base + HEAD + BINS + i, binE[i] * k); outAdd(base + HEAD + 2u * BINS + i, binV[i] * k); }
+}
+
+#endif
+// --- fuzzing: everything random, with many degenerate values ---
+#if MODE == 1
+float odd(float lo, float hi) { float k = R1(); return k < 0.12 ? lo : k < 0.24 ? hi : k < 0.3 ? lo + (hi - lo) * 1e-6 : k < 0.36 ? lo + (hi - lo) * 1e-3 : mix(lo, hi, R1()); }
+vec3 oddCol() { float k = R1(); return k < 0.1 ? vec3(0) : k < 0.2 ? vec3(1) : k < 0.3 ? vec3(odd(0, 1), 0, 1) : vec3(odd(0, 1), odd(0, 1), odd(0, 1)); }
+float oddIor() { float k = R1(); return k < 0.1 ? 1.0 : k < 0.15 ? 1.0001 : k < 0.2 ? 0.9999 : k < 0.25 ? 1e-5 : k < 0.3 ? 100.0 : k < 0.6 ? mix(1.0, 1.1, R1()) : mix(0.4, 4.0, R1()); }
+void fuzz() {
+    uint bad[16]; for (uint i = 0u; i < 16u; i++) bad[i] = 0u; uint firstBad = NONE; float mx = 0.0;
+    for (uint it = 0u; it < pc.u[3]; it++) {
+        uint seed = hash2(gl_GlobalInvocationID.x * pc.u[3] + it, pc.u[7]); rs = seed; mat3 M = frameOf(nextU() >> 8); vec3 Ng = M[2]; float cz = R1(); cz = cz < 0.1 ? 1.0 : cz < 0.2 ? 1e-7 : cz < 0.25 ? 0.0 : cz < 0.4 ? R1() * 1e-2 : R1(); float q = TWO_PI * R1();
+        vec3 wo = normalize(M * vec3(sqrt(max(0.0, 1.0 - cz * cz)) * vec2(cos(q), sin(q)), cz)); Bsdf b; bsdfInit(b, Ng, R1() < 0.6); b.flags = R1() < 0.2 ? nextU() >> 28 : 0u; if (R1() < 0.5) b.Ns = normalize(Ng + 0.5 * sphere());
+        uint n = 1u + nextU() % 3u; uint cl = 0u;
+        for (uint j = 0u; j < n; j++) {
+            Case c; Principled p; c.closure = nextU() % 17u; c.flags = 0u; c.x = vec4(odd(0, 1), odd(-1, 1), odd(-1, 1), odd(0, 1)); cl |= 1u << c.closure;
+            float k = R1(); p.N = k < 0.3 ? vec3(0) : k < 0.4 ? -Ng : k < 0.5 ? sphere() : k < 0.55 ? wo : k < 0.6 ? cross(wo, Ng) : normalize(Ng + 0.7 * sphere()); k = R1(); p.T = k < 0.2 ? vec3(0) : k < 0.3 ? p.N : k < 0.35 ? wo : sphere(); p.coatN = R1() < 0.5 ? vec3(0) : normalize(Ng + sphere() * 0.99);
+            p.baseColor = oddCol(); if (c.closure == CL_CONDUCTOR) p.baseColor *= 5.0; p.metallic = odd(0, 1); p.roughness = odd(0, 1); p.ior = oddIor(); p.alpha = odd(0, 1); p.diffuseRoughness = odd(0, 1); p.sssWeight = odd(0, 1); p.sssRadius = oddCol(); p.sssScale = odd(0, 1); p.sssIor = oddIor(); p.sssAniso = odd(-1, 1);
+            p.specLevel = odd(0, 1) * 2.0; p.specTint = oddCol(); if (c.closure == CL_CONDUCTOR) p.specTint *= 5.0; p.anisotropic = odd(0, 1); p.anisoRotation = odd(0, 1); p.transmission = odd(0, 1); p.dispScale = odd(0, 1); p.dispAbbe = odd(0, 50); p.coatWeight = odd(0, 1); p.coatRoughness = odd(0, 1); p.coatIor = oddIor(); p.coatTint = oddCol();
+            p.sheenWeight = odd(0, 1); p.sheenRoughness = odd(0, 1); p.sheenTint = oddCol(); p.emissionColor = oddCol(); p.emissionStrength = 1.0; p.filmNm = R1() < 0.5 ? 0.0 : odd(0, 2000); p.filmIor = oddIor(); p.mode = nextU() >> 28; p.wavelength = R1() < 0.8 ? 0.0 : mix(0.38, 0.78, R1()); c.p = p;
+            if (c.closure == 16u) bsdfAddSss(b, oddCol(), p.baseColor, p.N, p.sssRadius, p.sssIor, p.sssAniso, p.roughness, nextU() % 3u, wo); else addCase(b, c, oddCol(), wo);
+        }
+        if (R1() < 0.1) bsdfBlur(b, R1()); if (R1() < 0.1) bsdfSssToDiffuse(b, wo);
+        uint e = 0u; if (!finite1(b.pickSum) || !finite3(b.emission) || !finite3(b.transparent) || !finite3(b.sssWeight) || !finite3(b.sssRadius) || !finite3(b.sssN) || minc(b.sssWeight) < 0.0 || minc(b.transparent) < 0.0) e |= 1u;
+        for (uint j = 0u; j < 4u; j++) {
+            float k = R1(); vec3 wi = k < 0.1 ? -wo : k < 0.2 ? wo : k < 0.3 ? reflect(-wo, Ng) : k < 0.35 ? normalize(cross(Ng, sphere())) : sphere(), d; float p; vec3 f = bsdfEval(b, wo, wi, p, d);
+            if (!finite3(f) || !finite1(p) || !finite3(d)) e |= 2u; if (minc(f) < 0.0 || p < 0.0 || minc(d) < 0.0) e |= 4u;
+            BsdfSample s; if (!bsdfSample(b, wo, vec3(odd(0, 0.99999994), odd(0, 0.99999994), odd(0, 0.99999994)), s)) continue; vec3 th = bsdfThroughput(s);
+            if (!finite3(s.wi) || !finite3(th) || !finite1(s.roughness) || !finite1(s.eta)) e |= 8u; if (minc(th) < 0.0) e |= 16u; if (abs(length(s.wi) - 1.0) > 1e-4) e |= 32u; if (s.kind == 0u) e |= 64u;
+            bool hair = (cl & (3u << CL_HAIR_R | 1u << CL_CHIANG)) != 0u; if (!hair && (s.kind & (BK_TRANSPARENT | BK_SSS)) == 0u && ((s.kind & BK_TRANSMIT) != 0u) != (dot(Ng, s.wi) < 0.0)) e |= 128u; // must leave on the side it claims
+            if ((s.kind & (BK_SINGULAR | BK_SSS)) == 0u) { float p2; vec3 d2; vec3 f2 = bsdfEval(b, wo, s.wi, p2, d2); if (abs(p2 - s.pdf) > 1e-3 * s.pdf) e |= 256u; if ((cl & ~(1u << CL_VELVET)) != 0u && (cl & (1u << CL_VELVET)) == 0u) mx = max(mx, maxc(th)); }
+        }
+        vec3 d, sp, nn; float r; vec3 al = bsdfAlbedo(b, wo, d, sp, r, nn); if (!finite3(al) || !finite1(r) || !finite3(nn) || minc(al) < 0.0) e |= 512u;
+        if (e != 0u) { for (uint i = 0u; i < 10u; i++) if ((e & (1u << i)) != 0u) bad[i]++; if (firstBad == NONE) { firstBad = seed; atomicOr(AtU(pc.p[1] + 4ul * 20u).v, cl); atomicExchange(AtU(pc.p[1] + 4ul * 21u).v, seed); atomicExchange(AtU(pc.p[1] + 4ul * 22u).v, cl); atomicExchange(AtU(pc.p[1] + 4ul * 23u).v, e); } }
+    }
+    for (uint i = 0u; i < 16u; i++) if (bad[i] != 0u) atomicAdd(AtU(pc.p[1] + 4ul * i).v, bad[i]); atomicMax(AtU(pc.p[1] + 4ul * 16u).v, floatBitsToUint(mx)); atomicAdd(AtU(pc.p[1] + 4ul * 17u).v, pc.u[3]);
+}
+
+#endif
+// --- reciprocity: f(a->b) = f(b->a) (times eta^2 across an interface) ---
+#if MODE == 2
+void reciprocity() {
+    uint id = pc.u[1] + gl_WorkGroupID.y; Case c = CaseRef(pc.p[0] + 256ul * id).c; rs = hash2(gl_GlobalInvocationID.x, id * 77u + pc.u[7]); mat3 M = frameOf(id); float err = 0.0, sum = 0.0;
+    for (uint i = 0u; i < pc.u[3]; i++) {
+        vec3 a = sphere(), w; a.z = abs(a.z); if (a.z < 0.02) continue; a = M * a; Bsdf b1 = build(c, M, a); BsdfSample s; if (!bsdfSample(b1, a, R3(), s) || (s.kind & BK_SINGULAR) != 0u) continue; w = s.wi; float ca = dot(M[2], a), cw = dot(M[2], w); if (abs(cw) < 0.02) continue;
+        if (cw < 0.0) { vec3 h = normalize(a + b1.lobes[0].ior * w); if (abs(dot(h, a)) < 0.02 || abs(dot(h, w)) < 0.02) continue; } // at the critical angle 1 - F goes to 0 with infinite slope: float rounding there is not a reciprocity error
+        Case c2 = c; mat3 M2 = M; float k = 1.0; if (cw < 0.0) { M2 = mat3(M[0], -M[1], -M[2]); c2.p.T.yz = -c2.p.T.yz; c2.flags ^= 1u; k = b1.lobes[0].ior * b1.lobes[0].ior; } Bsdf b2 = build(c2, M2, w);
+        float p; vec3 d; float f1 = avg3(bsdfEval(b1, a, w, p, d)) / abs(cw), f2 = k * avg3(bsdfEval(b2, w, a, p, d)) / abs(ca); err = max(err, abs(f1 - f2) / max(max(f1, f2), 1e-6)); sum += 1.0;
+    }
+    uint base = id * 4u; atomicMax(AtU(pc.p[1] + 4ul * base).v, floatBitsToUint(err)); outAdd(base + 1u, sum);
+}
+
+#endif
+// --- contact sheet: one sphere per case, orthographic, path traced through the sphere; same scene as tests/lib/bsdf_cycles_ref.py ---
+#if MODE == 3
+vec3 env(vec3 d) { if (pc.u[0] == 5u) return vec3(1); // horizon slightly above z = 0: the camera looks along z = 0 and must not sit on the edge
+    vec3 c = d.z > 0.02 ? mix(vec3(0.55, 0.6, 0.7), vec3(0.15, 0.3, 0.7), d.z) : vec3(0.16, 0.13, 0.1);
+    if (dot(d, vec3(-0.48, -0.6, 0.64)) > 0.97) c = vec3(16, 15, 14); if (dot(d, vec3(0.8, -0.36, 0.48)) > 0.99) c = vec3(12, 7, 3); return c;
+}
+vec3 tracePath(Case c, vec3 P, vec3 D) { // unit sphere at the origin
+    vec3 th = vec3(1), L = vec3(0); bool inside = false;
+    for (uint k = 0u; k < 62u; k++) {
+        float B = dot(P, D), C = dot(P, P) - 1.0, disc = B * B - C, t; if (inside) t = -B + sqrt(max(disc, 0.0)); else { if (disc <= 0.0 || B >= 0.0 || k > 0u) return L + th * env(D); t = -B - sqrt(disc); }
+        P = normalize(P + D * t); vec3 N = inside ? -P : P; Bsdf b; bsdfInit(b, N, !inside); Case q = c; q.p.N = vec3(0); q.p.coatN = vec3(0); q.p.T = vec3(-P.y, P.x, 0);
+        if (c.closure == CL_CHIANG || c.closure == CL_HAIR_R || c.closure == CL_HAIR_T) q.p.T = normalize(vec3(0, 0, 1) - P * P.z);
+        addCase(b, q, vec3(1), -D); L += th * b.emission; bsdfSssToDiffuse(b, -D); BsdfSample s; if (!bsdfSample(b, -D, R3(), s)) return L; th *= bsdfThroughput(s); D = s.wi; inside = dot(D, P) < 0.0; if (maxc(th) < 1e-4) return L;
+    }
+    return L;
+}
+void image() {
+    uint W = pc.u[4], H = pc.u[5], i = gl_GlobalInvocationID.x, cols = pc.u[6]; if (i >= W * H) return; uvec2 px = uvec2(i % W, i / W); uint cell = W / cols, id = px.y / cell * cols + px.x / cell; vec3 s = vec3(0); rs = hash2(i, pc.u[7]);
+    if (id < pc.u[2]) { Case c = CaseRef(pc.p[0] + 256ul * id).c; for (uint k = 0u; k < pc.u[3]; k++) { vec2 p = (vec2(px % cell) + R2()) / float(cell) * 2.0 - 1.0; p *= 1.1; s += tracePath(c, vec3(p.x, -3.0, -p.y), vec3(0, 1, 0)); } }
+    for (uint k = 0u; k < 3u; k++) outAdd(i * 4u + k, s[k]); outAdd(i * 4u + 3u, float(pc.u[3]));
+}
+#endif
+void main() {
+#if MODE == 0
+    integrate();
+#elif MODE == 1
+    fuzz();
+#elif MODE == 2
+    reciprocity();
+#else
+    image();
+#endif
+}

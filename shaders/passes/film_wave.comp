@@ -1,0 +1,13 @@
+#version 460
+// The light of a wavefront goes to the film. Its paths left their sums in F.wfilm (filmAdd, lib/path.glsl), one row of film slots per path; here every pixel
+// takes them sample after sample. So a pixel adds the same numbers in the same order however the samples were spread over wavefronts, and a render
+// is the same to the bit every time. u[0]: samples in the wavefront. The sums are left at zero for the next one.
+#include "lib/path.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint64_t n = uint64_t(F.width) * F.height, i = uint64_t(px.y) * F.width + px.x, row = 16ul * F.filmStride;
+    for (uint k = 0u; k < pc.u[0]; k++) for (uint s = 0u; s < F.filmStride; s++) {
+        RwV4 w = RwV4(F.wfilm + (k * n + i) * row + 16ul * s); vec4 v = w.v; if (v == vec4(0)) continue; // most slots of most paths
+        RwV4 f = RwV4(F.film + i * row + 16ul * s); f.v += v; w.v = vec4(0);
+    }
+}

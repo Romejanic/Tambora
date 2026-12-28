@@ -1,0 +1,71 @@
+#version 460
+// Compatibility-guided reciprocal matching. One invocation owns four pixels.
+// Candidate scores use only G-buffer data, independent of sampled light paths.
+// rt_vis and rt_shade need the same involution, including at screen boundaries.
+#include "lib/rt_lowres.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer QuadRef { uvec2 v; };
+
+int at(ivec2 p) {
+    uvec2 size = lowres() ? lowBlocks() : uvec2(F.width, F.height);
+    // Keep the frame stride in the returned index as expected by pairOfLit.
+    return any(greaterThanEqual(uvec2(p), size)) ? -1 : p.y * int(F.width) + p.x;
+}
+Surf surface(int j) {
+    Surf s;
+    if (j < 0) { s.af = 0u; return s; }
+    if (lowres()) {
+        uvec2 p = litPixel(uvec2(uint(j) % F.width, uint(j) / F.width), RT.frame);
+        j = int(p.y * F.width + p.x);
+    }
+    return SURF(RT.surf, j);
+}
+float compatibility(Surf a, Surf b) {
+    if (!pairOk(a, b)) return 0.0;
+    // Junkins et al. (2026), eqs. 14-15. Use the nearer depth for a symmetric
+    // scale s = d * sqrt(0.05 / pi), and raise the cosine to beta = 8.
+    float c = clamp(dot(unpackN(a.N), unpackN(b.N)), 0.0, 1.0);
+    float s = max(1e-8, 0.126156626 * min(a.t, b.t));
+    return exp(-distance(a.P, b.P) / s) * sqr(sqr(sqr(c)));
+}
+void put(int i, uint k, int j) {
+    if (i < 0) return;
+    uint slot = lowres() ? (uint(i) / F.width) * partnerStride() + uint(i) % F.width : uint(i);
+    RwU32(RT.pick + 4ul * (uint64_t(slot) * RT_PAIRINGS + k)).v = uint(j);
+}
+ivec2 offsetOf(uint v, uint flip) {
+    ivec2 o = ivec2(int(v << 24) >> 24, int(v << 16) >> 24);
+    if ((flip & 4u) != 0u) o = o.yx;
+    if ((flip & 1u) != 0u) o.x = -o.x;
+    if ((flip & 2u) != 0u) o.y = -o.y;
+    return o;
+}
+void main() {
+    uint k = gl_GlobalInvocationID.z % RT_PAIRINGS;
+    uvec4 x = RT.pairXf[k];
+    const int N = int(RT_PAIR_SIZE);
+    uint g = x.w * uint(N * N / 4) + gl_GlobalInvocationID.x;
+    uvec2 group = QuadRef(RT.quads + 8ul * g).v;
+    ivec2 root = ivec2(group.x & 255u, (group.x >> 8) & 255u);
+    if ((x.z & 4u) != 0u) root = root.yx;
+    if ((x.z & 1u) != 0u) root.x = N - 1 - root.x;
+    if ((x.z & 2u) != 0u) root.y = N - 1 - root.y;
+    // Include N/2 pixels of overhang on both sides for groups crossing seams.
+    ivec2 tile = ivec2(gl_GlobalInvocationID.y, gl_GlobalInvocationID.z / RT_PAIRINGS);
+    root = tile * N + ((root - ivec2(x.xy) + N/2) & (N-1)) - N/2;
+    int a = at(root), b = at(root + offsetOf(group.x >> 16, x.z));
+    int c = at(root + offsetOf(group.y, x.z)), d = at(root + offsetOf(group.y >> 16, x.z));
+    if (a < 0 && b < 0 && c < 0 && d < 0) return;
+    Surf A = surface(a), B = surface(b), C = surface(c), D = surface(d);
+    vec3 u = vec3(compatibility(A,B), compatibility(A,C), compatibility(A,D));
+    vec3 v = vec3(compatibility(C,D), compatibility(B,D), compatibility(B,C));
+    // Prefer two usable pairs. Draw among equally populated matchings in
+    // proportion to their combined score, using one independent group draw.
+    vec3 n = vec3(greaterThan(u, vec3(0))) + vec3(greaterThan(v, vec3(0)));
+    vec3 weights = (u + v) * vec3(equal(n, vec3(maxc(n))));
+    uint h = hash2((uint(root.x) & 65535u) | (uint(root.y) << 16), hash2(RT.frame * RT_PAIRINGS + k, F.seed));
+    float r = float(h >> 8) * (1.0 / 16777216.0) * (weights.x + weights.y + weights.z);
+    if (r < weights.x) { put(a,k,b); put(b,k,a); put(c,k,d); put(d,k,c); }
+    else if (r < weights.x + weights.y) { put(a,k,c); put(c,k,a); put(b,k,d); put(d,k,b); }
+    else { put(a,k,d); put(d,k,a); put(b,k,c); put(c,k,b); }
+}

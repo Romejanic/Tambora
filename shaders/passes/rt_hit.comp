@@ -1,0 +1,101 @@
+#version 460
+// Second vertex of tiers 1 and 2: what the G ray found. Emission becomes direct light of the pixel (MIS against light sampling), reflected light is split
+// into the part that looks the same from everywhere (Ld: may be reused by other pixels) and the rest (Ls). Light beyond this vertex comes from the tail
+// path, which the tier 3 wavefront follows. Follows pt_shade.comp for a vertex at depth 1; a change there must be repeated here.
+#include "lib/spec.glsl"
+#include "lib/surface.glsl"
+#include "lib/vm.glsl"
+#include "lib/lights.glsl"
+#include "lib/trace.glsl"
+#include "lib/vm_rays.glsl"
+#include "lib/path.glsl"
+#include "lib/alpha_resolve.glsl"
+#include "lib/reservoir.glsl"
+#include "lib/rt_cache.glsl"
+#include "lib/rt_tiles.glsl"
+#include "lib/rt_lowres.glsl"
+#include "lib/sss_start.glsl"
+layout(local_size_x = 64) in;
+// p[0] hits, p[1] paths, p[2] queue in, p[3] counters, p[4] queue of rays that fly on, p[5] shadow requests, p[6] tail paths, p[7] tail queue
+const uint CNT_AGAIN = 10u, CNT_TAIL = 11u;
+void push(uint cnt, uint64_t q, uint i) { uint n = atomicAdd(RwU32(pc.p[3] + 4ul * cnt).v, 1u); RwU32(q + 4ul * n).v = i; }
+void addE(uint i, vec3 L, uint group) { // direct light of the pixel; its light group is written right here
+    if (!finite3(L)) return; X2R(i).E = packC(unpackC(X2R(i).E) + L); if (F.lightGroupCount > 0u && (RT.flags & RTF_REALTIME) == 0u) { GBuf gb = GBUF(i); filmGroup(i, group, clampContribution((unpackC(gb.fd) + unpackC(gb.fs)) * L * ((RT.flags & RTF_DIM_FIRST) != 0u ? RwV4(RT.medT + 16ul * uint64_t(i)).v.rgb : vec3(1)), false)); }
+}
+void body(BSDF_REF Bsdf b) {
+    if (QUEUE_INDEX >= U32(pc.p[3] + 4ul * CNT_CUR).v) return; uint i = U32(pc.p[2] + 4ul * QUEUE_INDEX).v; PathBuf pb = PathBuf(pc.p[1] + SZ_PATH * i); Path p = pb.p; HitRec h = HitBuf(pc.p[0] + SZ_HIT * i).h; if (h.inst == 0xfffffffeu) return; // rt_cross gave this ray to the tail
+    uint tp = p.depths >> 24; Rng g = rngInit(uvec2(i % F.width, i / F.width), litIndex(), F.seed, 1024u + 64u + 4096u * tp); bool miss = h.inst == NONE, lightHit = !miss && h.inst >= F.instanceCount;
+    uint kind = (p.flags & PF_TRANSMIT) != 0u ? RAY_TRANSMIT : (p.flags & PF_DIFFUSE) != 0u ? RAY_DIFFUSE : RAY_GLOSSY; float K = float(F.lightCandidates); ShadeData s; uint prog = NONE; vec3 Le = vec3(0); float lp = 0.0; uint lid = NONE;
+    vec3 glow = vec3(0); if ((RT.flags & RTF_GLOW) != 0u) { RwV4 r = RwV4(RT.glow + 16ul * uint64_t(i)); glow = r.v.rgb; r.v = vec4(0); } // emission of the media this ray crossed
+    #define FACTOR(f) ((p.flags & PF_DIFFUSE) != 0u ? (f).x : (p.flags & PF_TRANSMIT) != 0u ? (f).z : (f).y)
+    if (miss || lightHit) {
+        addE(i, glow, NONE);
+        s.P = miss ? p.D * 1e6 : p.O + p.D * h.t; s.N = s.Ng = s.I = -p.D; s.Pobj = s.P; s.Nobj = s.N; s.dPdx = s.dPdy = vec3(0); s.bary = s.dbdx = s.dbdy = vec2(0); s.inst = s.prim = s.mesh = s.material = NONE; s.backface = false; s.time = F.shutterTime; s.volumeDensity = vec3(0); s.rayLength = h.t; s.coneWidth = 0.0;
+        if (miss) for (uint k = 0u; k < F.sunCount; k++) { vec3 L; float q; if (!hitSun(k, p.D, L, q)) continue; Light l = getLight(k); if ((l.instance & kind) == 0u || (l.flags & LIGHT_MIS) == 0u || !lightReaches(k, l.flags, p.flags >> RECEIVER_SHIFT & 31u)) continue; addE(i, L * FACTOR(l.factors) * p.pdf / (p.pdf + pickCount(i, k) * q), l.lightGroup); }
+        if (miss && (F.envHidden & kind) != 0u) return;
+        if (miss) { lid = envId(); lp = envPdf(p.O, p.D); Le = envRadiance(p.D); } else { vec2 luv; lid = h.inst - F.instanceCount; if (!hitLight(lid, p.O, p.D, h.t, Le, lp, luv)) Le = vec3(0); s.bary = luv; s.prim = lid; prog = getLight(lid).pc; s.rayLength = lampRayLength(getLight(lid), p.O, p.D, h.t); s.P = p.O + p.D * s.rayLength; }
+    } else { s = loadSurface(h.inst, h.prim, h.bary, p.D, h.t, p.width + p.spread * h.t, F.shutterTime); prog = getMat(s.material).pcSurface; }
+    s.pathFlags = p.flags & 255u; s.depth = 1u; s.diffuseDepth = p.depths >> 6 & 63u; s.glossyDepth = p.depths >> 12 & 63u; s.transmitDepth = p.depths >> 18 & 63u; s.transparentDepth = tp;
+    bsdfInit(b, s.Ng, !s.backface); b.Ns = s.N; if ((p.flags & PS_DIFFUSE_SEEN) != 0u) b.flags |= ((F.flags & FR_CAUSTICS_REFLECT) == 0u ? BFL_NO_REFLECT_CAUSTICS : 0u) | ((F.flags & FR_CAUSTICS_REFRACT) == 0u ? BFL_NO_REFRACT_CAUSTICS : 0u); b.flags |= BFL_THIN_TRANSPARENT; if (coarseFar(p.spread)) b.flags |= BFL_COARSE; gNodeSeed = hash2(i, 1u); if (prog != NONE) vmSurface(prog, s, b);
+    if (miss || lightHit) {
+        if (!miss) { Light l = getLight(lid); if (prog != NONE) Le *= b.emission / l.gain; Le *= (l.flags & LIGHT_MIS) == 0u || !lightReaches(lid, l.flags, p.flags >> RECEIVER_SHIFT & 31u) ? 0.0 : FACTOR(l.factors); } addE(i, Le * p.pdf / (p.pdf + pickCount(i, lid) * lp), lightGroupOf(lid)); if (miss || tp >= min(F.transparentBounces, 254u)) return;
+        p.depths += 1u << 24; p.tmin = h.t * (1.0 + 4e-6) + 1e-7; pb.p = p; push(CNT_AGAIN, pc.p[4], i); return;
+    }
+    if ((getMat(s.material).flags & MAT_HAS_ALPHA) != 0u) resolveAlpha(b);
+    // Light glowing through x2 shows when it travels far compared to the distance it is seen from. Closer exits look like a Lambert lobe, which can be reused.
+    bool walks = maxc(b.sssWeight) > 0.0 && (RT.flags & (RTF_REALTIME | RTF_ENV)) == 0u && (p.flags & PS_LAST) == 0u && maxc(b.sssRadius) > 0.05 * h.t && sssWalks(b, s, (p.flags & PS_DIFFUSE_SEEN) != 0u);
+    if (maxc(b.transparent) > 0.0 || walks) { // coloured filter or subsurface walk: the tail starts with this very ray
+        p.flags |= PS_AUX_DONE; // the tail film holds only radiance, no albedo or normal
+        X2R(i).kind = X2_TAIL; PathBuf(pc.p[6] + SZ_PATH * i).p = p; push(CNT_TAIL, pc.p[7], i); return;
+    }
+    addE(i, glow, NONE); // the tail above meets the media again
+    if (maxc(b.emission) > 0.0) { uint base = getInst(s.inst).lightTriBase; float w = 1.0; if (base != NONE) w = p.pdf / (p.pdf + pickCount(i, F.lightCount + base + s.prim) * emissiveTriPdf(s.inst, s.prim, p.D, h.t, F.shutterTime)); addE(i, b.emission * w, getInst(s.inst).lightGroup); }
+    if ((p.flags & PS_LAST) != 0u || (RT.flags & RTF_ENV) != 0u) return;
+    if (F.filterGlossy > 0.0 && p.minPdf < F.filterGlossy) bsdfBlur(b, 0.5 * sqrt(1.0 - p.minPdf / F.filterGlossy));
+    vec3 wo = -p.D; X2 x; x.P = s.P; x.n = packN(s.Ng); x.Ld = x.Ls = x.Td = x.Ts = uvec2(0); x.E = X2R(i).E; x.pdf = p.pdf; x.inst = s.inst; x.kind = X2_SURFACE; x.pad = NONE; const uint receiver = getInst(s.inst).linkSets & 31u; p.flags = (p.flags & ~(31u << RECEIVER_SHIFT)) | receiver << RECEIVER_SHIFT;
+    // ---- one light sample out of K ----
+    bool sss = maxc(b.sssWeight) > 0.0; float ptot = bsdfPickTotal(b);
+    #define SSS(wi, f, df, pdf) if (sss) { float c = max(dot(b.sssN, wi), 0.0) * INV_PI; f += b.sssWeight * c; df += b.sssWeight * c; pdf += avg3(b.sssWeight) / max(ptot, 1e-8) * c; }
+    if ((b.count > 0 || sss) && F.aliasCount > 0u) {
+        float K = float(F.lightCandidatesLater), wsum = 0.0, pSel = 0.0, xi = rand1(g); vec3 fSel = vec3(0), dSel = vec3(0); LightSample best; uint bestId = NONE; vec2 cp = vec2(rand1(g), rand1(g)), u0 = rand2(g);
+        for (uint k = 0u; k < F.lightCandidatesLater; k++) {
+            float pp; uint id = aliasPick(F.lightAlias, F.aliasCount, (float(k) + cp.x) / K, fract(cp.y + 0.61803398875 * float(k)), pp); vec2 u = fract(u0 + float(k) * vec2(0.7548776662466927, 0.5698402909980532)); LightSample l = evalLight(id, u, s.P); if (!l.valid || 1u > l.maxBounces || !lightReaches(id, l.flags, receiver)) continue;
+            if (bumpedPast(s, b.Ns, l.wi)) continue;
+            float pb2; vec3 df; vec3 f = bsdfEval(b, wo, l.wi, pb2, df); SSS(l.wi, f, df, pb2) vec3 fd = df * l.factors.x, fs = (f - df) * (dot(l.wi, s.Ng) < 0.0 ? l.factors.z : l.factors.y); f = fd + fs; if (maxc(f) <= 0.0) continue;
+            float q = pp * l.pdf * K, mis = l.delta || (l.flags & LIGHT_MIS) == 0u ? 1.0 : q / (q + pb2); vec3 c = f * l.Le * mis; float t = lum(c) * l.aim, w = t / q; if (!(w > 0.0) || !finite1(w)) continue; wsum += w; float r = w / wsum; if (xi < r) { xi /= r; best = l; bestId = id; fSel = c; dSel = fd * l.Le * mis; pSel = t; } else xi = (xi - r) / (1.0 - r); xi = min(xi, 0.99999994);
+        }
+        if (bestId != NONE) {
+            float W = wsum / pSel; x.pad = lightGroupOf(bestId); ShadowReq r; vec3 O = dot(best.wi, s.Ng) < 0.0 ? s.P : terminatorLift(s), lo = offsetOrigin(O, s.Ng, best.wi) + best.wi * min(fibreExit(s.inst, s.prim, s.bary, s.Ng, best.wi, s.time), 0.999 * best.dist); vec3 to = best.wi; float d = 1e30; if (best.dist < 1e29) { to = s.P + best.wi * best.dist - lo; d = length(to); to /= max(d, 1e-20); } r.O = lo; r.D = to; r.tmax = (best.flags & LIGHT_CAST_SHADOW) == 0u || (RT.flags & RTF_OPEN) != 0u ? -d : d < 1e29 ? d * (1.0 - 1e-4) : d; r.pixel = i; r.L = fSel * W; r.Ldiff = dSel * W;
+            r.light = bestId | (best.program ? 0x80000000u : 0u); r.uv = best.uv; r.cat = (dot(best.wi, s.Ng) < 0.0 ? CAT_TRANS : CAT_GLOSSY) | 8u; r.width = s.coneWidth; r.spread = 0.0; if (finite3(r.L)) { uint n = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_SHADOW).v, 1u); ShadowBuf(pc.p[5] + SZ_SHADOW * n).r = r; }
+        }
+    }
+    if ((RT.flags & RTF_REALTIME) != 0u) { // real time: light beyond x2 comes from the cache ; one pixel in tailMod sends a ray that keeps the cache filled
+        vec3 d, sp, n; float r; bsdfAlbedo(b, wo, d, sp, r, n); x.pad = packE5(min(d + sp, vec3(1))); uvec2 q = uvec2(i % F.width, i / F.width);
+        if (RT.tailMod <= 1u || hash2(q.x, q.y) % RT.tailMod == RT.frame % RT.tailMod) {
+            x.Td = packC(vec3(1)); p.T = vec3(1); p.D = sampleCosine(rand2(g), s.Ng); p.O = offsetOrigin(s.P, s.Ng, p.D); p.pdf = max(dot(p.D, s.Ng), 1e-4) * INV_PI; p.depths = 2u | 2u << 6; p.flags = PF_DIFFUSE | PF_REFLECT | CAT_DIFFUSE << CAT_SHIFT | PS_AUX_DONE | PS_DIFFUSE_SEEN | receiver << RECEIVER_SHIFT; p.tmin = fibreExit(s.inst, s.prim, s.bary, s.Ng, p.D, s.time); p.width = s.coneWidth; p.spread = 0.25; p.minPdf = p.pdf; PathBuf(pc.p[6] + SZ_PATH * i).p = p; push(CNT_TAIL, pc.p[7], i);
+        }
+        X2R(i) = x; return;
+    }
+    // ---- the tail: one scattered ray with throughput 1, weighted afterwards ----
+    bool feeds = (RT.flags & RTF_STILLCACHE) != 0u; if (feeds) { vec3 d, sp, n; float r; bsdfAlbedo(b, wo, d, sp, r, n); feeds = r > 0.5 || lum(d) > 0.25 * lum(sp); if (feeds) x.pad = 0u; } if (!feeds && F.lightGroupCount == 0u) x.pad = NONE; // what the tail finds goes into the cache as well: a ray that brings nothing counts too
+    if (feeds && RT.tailMod > 0u && hash2(i % F.width, i / F.width) % RT.tailMod != RT.frame % RT.tailMod && (p.flags & (PF_DIFFUSE | PS_DIFFUSE_SEEN)) != 0u && s.diffuseDepth < F.diffuseBounces && h.t > 2.0 * cellSize(s.P)) { // most pixels take the light beyond x2 from the cache, one in tailMod goes on and keeps feeding it ; not close to the surface it is seen from, where a cell is too coarse
+        uint all = 0u; for (int k = 0; k < b.count; k++) all |= b.lobes[k].type; vec3 d, sp, n, B; float r;
+        if ((all & (LF_T | LF_SINGULAR)) == 0u) { bsdfAlbedo(b, wo, d, sp, r, n); if ((r > 0.5 || lum(d) > 4.0 * lum(sp)) && cacheReadN(s.P, s.Ng, rand2(g), RT.cacheMin, B)) { x.Ld = packC((d + sp) * B); x.pad = NONE; X2R(i) = x; return; } }
+    }
+    BsdfSample bs; if (bsdfSample(b, wo, rand3(g), bs)) {
+        vec3 df = vec3(0); bool sing = (bs.kind & BK_SINGULAR) != 0u, ok = true; if ((bs.kind & BK_SSS) != 0u) { bs.wi = sampleCosine(rand2(g), b.sssN); bs.kind = BK_DIFFUSE; bs.roughness = 1.0; ok = dot(bs.wi, b.Ng) > 0.0; }
+        if (!sing) { bs.f = bsdfEval(b, wo, bs.wi, bs.pdf, df); SSS(bs.wi, bs.f, df, bs.pdf) ok = ok && bs.pdf > 0.0 && finite1(bs.pdf); }
+        if (ok) { float q = clamp(2.0 * maxc(sing ? bs.f : bs.f / bs.pdf), 0.05, 1.0); if (rand1(g) >= q) ok = false; else bs.f /= q, df /= q; } // Russian roulette on the tail: a weak one carries little light
+        if (ok) {
+            vec3 T = sing ? bs.f : bs.f / bs.pdf, Td = sing ? vec3(0) : df / bs.pdf; if (finite3(T) && maxc(T) > 0.0) {
+                if (feeds && !sing) x.pad = floatBitsToUint(max(dot(bs.wi, s.Ng), 0.0) * INV_PI / bs.pdf);
+                x.Td = packC(Td); x.Ts = packC(max(T - Td, vec3(0))); bool refl = dot(bs.wi, s.Ng) >= 0.0; uint k = (bs.kind & BK_DIFFUSE) != 0u ? CAT_DIFFUSE : refl && (bs.kind & BK_TRANSMIT) == 0u ? CAT_GLOSSY : CAT_TRANS; bool last = 2u > F.maxBounces; p.depths += 1u;
+                if (k == CAT_DIFFUSE) { last = last || s.diffuseDepth + 1u > F.diffuseBounces; p.depths += 1u << 6; } else if (k == CAT_GLOSSY) { last = last || s.glossyDepth + 1u > F.glossyBounces; p.depths += 1u << 12; } else { last = last || s.transmitDepth + 1u > F.transmissionBounces; p.depths += 1u << 18; }
+                uint f = (k == CAT_DIFFUSE ? PF_DIFFUSE : PF_GLOSSY) | (refl ? PF_REFLECT : PF_TRANSMIT) | (sing ? PF_SINGULAR : 0u) | (p.flags & ~(255u | PS_SINGULAR_ONLY)) | (k == CAT_DIFFUSE ? PS_DIFFUSE_SEEN : 0u); if (feeds && last) x.pad = NONE; p.flags = f | PS_AUX_DONE | (last ? PS_LAST : 0u);
+                p.T = vec3(1); p.pdf = sing ? 0.0 : bs.pdf; p.D = bs.wi; p.O = offsetOrigin(s.P, s.Ng, bs.wi); p.tmin = fibreExit(s.inst, s.prim, s.bary, s.Ng, bs.wi, s.time); p.width = s.coneWidth; p.spread = max(p.spread, bs.roughness * 0.25); if (!sing) p.minPdf = min(p.minPdf, bs.pdf); PathBuf(pc.p[6] + SZ_PATH * i).p = p; push(CNT_TAIL, pc.p[7], i);
+            }
+        }
+    }
+    X2R(i) = x;
+}
+void main() { Bsdf b; body(b); } // b by reference: see shadePath in pt_shade.comp

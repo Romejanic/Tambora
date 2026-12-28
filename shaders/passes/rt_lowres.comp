@@ -1,0 +1,28 @@
+#version 460
+// Lighting at half resolution (lib/rt_lowres.glsl). u[0] = 0, after rt_gbuf: a pixel left without light (SF_OFF) that finds no alike lit pixel
+// within two pixels is lit after all; its G ray (prepared by rt_gbuf) starts now. p[3] counters, p[4] queue of G rays.
+// u[0] = 1, after rt_shade: transfer lighting between similar surfaces, compensating for the difference in albedo.
+// Stills take the weighted mean (u[1] = 1). Live frames pick one neighbor stochastically and the denoiser averages over time.
+#include "lib/rt_lowres.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+const uint CNT_G = 9u;
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; Surf s = SURF(RT.surf, i); uint f = surfFlags(s); if ((f & (SF_VALID | SF_OFF)) != (SF_VALID | SF_OFF)) return;
+    Rng g = rngInit(px, F.sampleIndex, F.seed, 740u); float sum = 0.0, xi = rand1(g); uint pick = NONE; bool mean = pc.u[1] != 0u; GBuf a = GBUF(i); vec3 da = unpackE5(a.dAlb), sa = unpackE5(a.sAlb); vec4 D = vec4(0), L = vec4(0);
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        ivec2 c = ivec2(px) + ivec2(x, y); if (any(lessThan(c, ivec2(0))) || c.x >= int(F.width) || c.y >= int(F.height) || !lowLit(uvec2(c), RT.frame)) continue;
+        uint j = uint(c.y) * F.width + uint(c.x); float w = lowWeight(s, SURF(RT.surf, j), vec2(x, y)); if (w <= 0.0) continue; if (pc.u[0] == 0u) return; // stays dark: something alike is lit
+        sum += w; if (mean) { GBuf b = GBUF(j); uint64_t q = RT.lit + 32ul * uint64_t(j); vec4 d = V4(q).v, l = V4(q + 16ul).v; D += w * vec4(d.rgb * da / max(unpackE5(b.dAlb), vec3(0.01)), d.w); L += w * vec4(l.rgb * sa / max(unpackE5(b.sAlb), vec3(0.01)), l.w); continue; }
+        float q = w / sum; if (xi < q) { pick = j; xi /= q; } else xi = (xi - q) / (1.0 - q); xi = min(xi, 0.99999994);
+    }
+    if (pc.u[0] == 0u) {
+        s.af &= ~((SF_OFF | SF_PEND) << 16); SURF(RT.surf, i) = s;
+        if ((f & SF_PEND) != 0u) { uint n = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_G).v, 1u); RwU32(pc.p[4] + 4ul * n).v = i; }
+        return;
+    }
+    if (mean) { if (!(sum > 0.0)) return; D /= sum; L /= sum; } // u[1]: the weighted mean of all of them instead
+    else { if (pick == NONE) return; GBuf b = GBUF(pick); uint64_t q = RT.lit + 32ul * uint64_t(pick); D = V4(q).v; L = V4(q + 16ul).v; D.rgb *= da / max(unpackE5(b.dAlb), vec3(0.01)); L.rgb *= sa / max(unpackE5(b.sAlb), vec3(0.01)); }
+    uint64_t o = RT.lit + 32ul * uint64_t(i); if (!finite3(D.rgb)) D.rgb = vec3(0); if (!finite3(L.rgb)) L.rgb = vec3(0);
+    if ((RT.flags & RTF_REALTIME) != 0u) { RwV4(o).v = D; RwV4(o + 16ul).v = L; return; }
+    vec3 C = D.rgb + L.rgb; if ((RT.flags & RTF_DIM_FIRST) != 0u) C *= RwV4(RT.medT + 16ul * uint64_t(i)).v.rgb; filmAdd(i, FS_COMBINED, vec4(C, 0)); // a still: straight into the film
+}

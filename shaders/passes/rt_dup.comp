@@ -1,0 +1,29 @@
+#version 460
+// Duplication map (Lin, Kettunen, Wyman 2026, "ReSTIR PT Enhanced", section 5): for every pixel, the share of the other pixels in the 17 x 17 square around it
+// whose reservoir holds the very same light sample (light and u) or the same x2. Copies come from temporal reuse where the camera magnifies the last frame.
+// The next frame's rt_temporal lowers the confidence cap of a reservoir by it, so a lucky sample stops spreading as a blotch. Real time only.
+#include "lib/reservoir.glsl"
+layout(local_size_x = 16, local_size_y = 16) in; // dispatched in 16 x 16 tiles: each pixel's records are read by four tiles, not nine
+shared uvec2 key[32][32];
+// an empty reservoir (W = 0, also every pixel without a surface) matches nothing
+uint keyDI(uint i) { ResDI r = DI(RT.di, i); return r.W > 0.0 ? hash2(r.id, hash2(floatBitsToUint(r.u.x), floatBitsToUint(r.u.y))) | 1u : 0u; }
+// Halo reads from adjacent workgroups must never load the duplication word
+// being written. Only x2 and W participate in the GI fingerprint.
+uint keyGI(uint i) {
+    if (!(GI(RT.gi, i).W > 0.0)) return 0u;
+    uvec3 x = floatBitsToUint(GI(RT.gi, i).x2);
+    return hash2(x.x, hash2(x.y, x.z)) | 1u;
+}
+void main() {
+    ivec2 o = ivec2(gl_WorkGroupID.xy) * 16 - 8;
+    for (uint k = gl_LocalInvocationIndex; k < 1024u; k += 256u) {
+        ivec2 p = o + ivec2(k % 32u, k / 32u); uvec2 v = uvec2(0);
+        if (all(greaterThanEqual(p, ivec2(0))) && p.x < int(F.width) && p.y < int(F.height)) { uint i = uint(p.y) * F.width + uint(p.x); v = uvec2(keyDI(i), keyGI(i)); }
+        key[k / 32u][k % 32u] = v;
+    }
+    barrier();
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; ivec2 c = ivec2(gl_LocalInvocationID.xy) + 8; uvec2 me = key[c.y][c.x]; uint nd = 0u, ng = 0u;
+    for (int y = -8; y <= 8; y++) for (int x = -8; x <= 8; x++) { uvec2 q = key[c.y + y][c.x + x]; nd += uint(q.x == me.x); ng += uint(q.y == me.y); }
+    vec2 d = vec2(me.x != 0u ? float(nd - 1u) : 0.0, me.y != 0u ? float(ng - 1u) : 0.0) / 288.0;
+    GI(RT.gi, px.y * F.width + px.x).duplication = packUnorm2x16(d);
+}

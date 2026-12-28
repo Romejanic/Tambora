@@ -1,0 +1,99 @@
+#version 460
+// VARIANT MEDIA -DMEDIA=1
+// Tier 0: shades one layer of the visibility buffer without rays. Deterministic per pixel: light positions and environment directions are
+// chosen per frame by the host, so accumulated frames converge to soft shadows without per-pixel noise.
+// p[0] hits ; p[1] colour out ; p[2] SsrReq out ; p[3] ambient occlusion ; p[4] T0Sss out (0: subsurface as diffuse) ; u[0] 0 front layer, 1 layer behind glass
+#define VM_NO_RAYS 1
+#include "lib/spec.glsl"
+#include "lib/surface.glsl"
+#include "lib/vm.glsl"
+#include "lib/lights.glsl"
+#include "lib/screen.glsl"
+#include "lib/shadow_map.glsl"
+#include "lib/fibre_t0.glsl"
+#ifdef MEDIA // media dim the lights; scenes without any run the plain kernel
+#include "lib/volume_shadow.glsl"
+#endif
+#include "lib/alpha_resolve.glsl"
+#include "lib/sss.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer T0Ref { T0Light l; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer ReqRef { SsrReq r; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer SssOut { T0Sss r; };
+
+// Closest point of the light to the reflection ray (Karis 2013). omega: solid angle of the light; Le: radiance towards P
+void representative(Light l, vec3 P, vec3 R, out vec3 wi, out float omega, out vec3 Le) {
+    Le = l.radiance; omega = 0.0; wi = R;
+    if (l.type == LIGHT_SUN) { float c = dot(R, -l.dir), cm = l.sizeX; if (c < cm) { vec3 t = safeNormalize(R + l.dir * c, l.axisX); wi = normalize(-l.dir * cm + t * sin(l.spread)); } omega = l.area; }
+    else if (l.type <= LIGHT_SPOT) { vec3 L = l.pos - P, c = dot(L, R) * R - L; float cl = length(c); wi = normalize(L + c * min(1.0, l.sizeX / max(cl, 1e-9))); omega = lampOmega(l, dot(L, L)); if (l.type == LIGHT_SPOT) Le *= spotFactor(l, wi); }
+    else {
+        float dn = dot(R, l.dir), h = dot(P - l.pos, l.dir); if (h <= 0.0) { Le = vec3(0); return; } vec3 q = dn < -1e-4 ? P - R * (h / dn) : P + R * length(l.pos - P); q -= l.pos; vec2 k = areaUV(l, q);
+        if (l.type == LIGHT_RECT) k = clamp(k, vec2(-1), vec2(1)); else k *= min(1.0, 1.0 / max(length(k), 1e-6)); vec3 d = l.pos + l.axisX * (k.x * l.sizeX) + l.axisY * (k.y * l.sizeY) - P; float d2 = dot(d, d); wi = d * inversesqrt(d2); float c = max(dot(-wi, l.dir), 0.0); omega = min(l.area * c / d2, TWO_PI); Le *= areaSpread(l, c);
+    }
+}
+
+void body(BSDF_REF Bsdf b) {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= int(F.width) || px.y >= int(F.height)) return; uint i = px.y * F.width + px.x; HitRec h = hitAt(pc.p[0], px); bool front = pc.u[0] == 0u, miss = h.inst == NONE, lightHit = !miss && h.inst >= F.instanceCount;
+    CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0); SsrReq q; q.Rd = q.Td = packN(vec3(0, 0, 1)); q.emit = vec3(0); q.pad = 0u; q.Rw = q.Tw = vec3(0); q.rough = q.trough = q.occ = 1.0; q.z = 1e30;
+    ShadeData s; uint prog = NONE; vec3 Le = vec3(0); bool screenSss = pc.p[4] != 0ul; vec3 Es = vec3(0); if (screenSss) SssOut(pc.p[4] + 48ul * i).r.inst = 0u;
+    if (miss || lightHit) {
+        s.P = miss ? r.D * 1e6 : r.O + r.D * h.t; s.N = s.Ng = s.I = -r.D; s.Pobj = s.P; s.Nobj = s.N; s.dPdx = vec3(r.spread); s.dPdy = vec3(0); s.bary = s.dbdx = s.dbdy = vec2(0); s.inst = s.prim = s.mesh = s.material = NONE; s.backface = false; s.time = 0.0; s.volumeDensity = vec3(0); s.rayLength = h.t; s.coneWidth = 0.0;
+        if (miss && (F.envHidden & RAY_CAMERA) != 0u) { } else if (miss) { if (F.envPc != NONE) prog = F.envPc; else Le = F.envAverage; } else { float lp; vec2 luv; uint id = h.inst - F.instanceCount; hitLight(id, r.O, r.D, h.t, Le, lp, luv); s.bary = luv; s.prim = id; prog = getLight(id).pc; }
+    } else { s = loadSurface(h.inst, h.prim, h.bary, r.D, h.t, r.width0 + r.spread * h.t, 0.0); prog = getMat(s.material).pcSurface; }
+    s.pathFlags = PF_CAMERA; s.depth = s.diffuseDepth = s.glossyDepth = s.transmitDepth = s.transparentDepth = 0u;
+    if (!miss && !lightHit && (getInst(s.inst).flags & INST_HOLDOUT) != 0u) { RwV4(pc.p[1] + 16ul * i).v = vec4(0); ReqRef(pc.p[2] + 64ul * i).r = q; return; }
+    bool caught = front && F.catcherSlot != NONE && s.inst != NONE && (getInst(s.inst).flags & INST_SHADOW_CATCHER) != 0u; vec3 Cu = vec3(0); if (caught) screenSss = false; // Cu: what a shadow catcher would receive without the other objects
+    bsdfInit(b, s.Ng, !s.backface); b.Ns = s.N; if (prog != NONE) vmSurface(prog, s, b);
+    if (miss || lightHit) {
+        if (prog != NONE) Le = miss ? b.emission : Le * b.emission / getLight(h.inst - F.instanceCount).gain; bool clear = miss && (F.flags & FR_TRANSPARENT_FILM) != 0u; if (clear && front) Le = vec3(0);
+        RwV4(pc.p[1] + 16ul * i).v = vec4(Le, clear ? 0.0 : 1.0); ReqRef(pc.p[2] + 64ul * i).r = q; if (front) { filmAdd(i, FS_ALBEDO, vec4(min(Le, vec3(1)), 0)); filmLight(i, miss ? FS_ENV : FS_EMIT, Le); } return;
+    }
+    if ((getMat(s.material).flags & MAT_HAS_ALPHA) != 0u) resolveAlpha(b); bsdfBlur(b, 1e-4);
+    vec3 wo = -r.D, C = b.emission, Cd = vec3(0), Cs = vec3(0), Ci = vec3(0), Cg = vec3(0), albD = vec3(0), albS = vec3(0); vec4 ao = front && (F.t0Flags & 4u) != 0u ? V4(pc.p[3] + 16ul * i).v : vec4(s.N, 1); float phase = fract(ign(vec2(px)) + 0.61803398875 * float(F.sampleIndex)); bool pcss = (F.t0Flags & 2u) != 0u, envSampled = (F.t0Flags & 1u) != 0u; vec3 P0 = terminatorLift(s); if (isCurve(s)) { Mesh fm = getMesh(s.mesh); if (fm.curveTris < 12u) P0 -= s.N * (fibreAt(fm, s.prim, s.bary.x + s.bary.y, 0.0).r * lateralScale(getInst(s.inst), s.Nobj, s.Nobj)); } /* thin strands are flat in the shadow map, at the centre line */
+    Groom groom = groomAt(s, b, wo);
+    // ---- lights ----
+    for (uint k = 0u; k < F.t0LightCount; k++) {
+        T0Light t = T0Ref(F.t0Lights + 64ul * k).l; vec3 wi; vec3 E; Light l; float d = 1e30; vec4 fac = vec4(1);
+        if (t.kind <= 1u && !lightReaches(t.id, getLight(t.id).flags, getInst(s.inst).linkSets & 31u)) continue;
+        if (t.kind == 0u) { vec3 v = t.q - s.P; float d2 = dot(v, v); d = sqrt(d2); wi = v / max(d, 1e-9); l = getLight(t.id); fac = l.factors; if (l.type <= LIGHT_SPOT) { E = l.radiance * lampOmega(l, d2); if (l.type == LIGHT_SPOT) E *= spotFactor(l, wi); } else { float c = dot(-wi, l.dir); if (c <= 0.0) continue; E = l.radiance * areaSpread(l, c) * min(l.area * c / max(d2, 1e-12), TWO_PI); } }
+        else if (t.kind == 1u) { wi = t.q; l = getLight(t.id); fac = l.factors; E = l.radiance * l.area; }
+        else if (t.kind == 3u) { vec3 v = t.q - s.P; float d2 = dot(v, v); d = sqrt(d2); wi = v / max(d, 1e-9); l = LightRef(F.t0Proxies + 128ul * t.id).l; if (dot(l.dir, -wi) < 0.0) l.dir = -l.dir; E = (t.pad & 2u) != 0u && dot(t.n, wi) > 0.0 ? vec3(0) : t.E * abs(dot(t.n, wi)) / max(d2, sqr(0.5 * t.size)); } // bounded: one point stands for the whole surface near it
+        else { wi = t.q; E = t.E; }
+        E *= t.weight; vec3 fd = vec3(0), fs = vec3(0); float pdf;
+        if (maxc(E) > 0.0) for (int j = 0; j < b.count; j++) if (lobeFamily(b.lobes[j].type) != LT_GGX) fd += b.lobes[j].weight * lobeEval(b, b.lobes[j], wo, wi, pdf) * fac.x;
+        vec3 es = E * max(dot(b.sssN, wi), 0.0) * INV_PI * fac.x; fd *= E; if (!screenSss) { fd += b.sssWeight * es; es = vec3(0); } else if (maxc(b.sssWeight) <= 0.0) es = vec3(0);
+        if (t.kind != 2u && fac.y + fac.z > 0.0) for (int j = 0; j < b.count; j++) if (lobeFamily(b.lobes[j].type) == LT_GGX) {
+            Lobe g = b.lobes[j]; vec2 al = unpackHalf2x16(g.ab); float a = max(sqrt(al.x * al.y), 0.008), om; vec3 wr, Lr; representative(l, s.P, reflect(-wo, g.N), wr, om, Lr); if (maxc(Lr) <= 0.0) continue;
+            float a2 = a * a, lobeSr = 4.0 * PI * a2 * max(dot(wo, normalize(wo + wr)), 0.02); // solid angle the lobe covers ; a wider light dilutes the peak
+            // averaging many frames, a lobe wide enough to receive several of the sampled light points needs no approximation
+            float exact = (F.t0Flags & 2u) != 0u ? 0.0 : saturate((float(F.t0Samples) * lobeSr / max(om, 1e-9) - 16.0) / 48.0); g.ab = packHalf2x16(max(al, vec2(0.008))); g.type &= ~LF_SINGULAR;
+            if (exact < 1.0) fs += g.weight * lobeEval(b, g, wo, wr, pdf) * Lr * om * lobeSr / (lobeSr + om) * fac.y * t.weight * (1.0 - exact); if (exact > 0.0) fs += g.weight * lobeEval(b, g, wo, wi, pdf) * E * fac.y * exact;
+        }
+        if (maxc(groom.R) > 0.0) { vec3 gl = E * fac.x * groomLight(groom, t.firstTile, t.tileCount, P0, phase); if (t.kind == 2u) Ci += gl; else Cd += gl; }
+        if (maxc(fd + fs + es) <= 0.0) continue; if (caught && (t.kind != 3u || (t.pad & 1u) != 0u)) Cu += fd + fs; vec3 sh = vec3(1); if (t.tileCount > 0u) { sh = vec3(shadowLookup(t.firstTile, t.tileCount, P0, s.Ng, wi, phase, pcss ? t.size : 0.0)); if (maxc(sh) > 0.0) sh *= glassLookup(t.firstTile, t.tileCount, P0, s.Ng, wi, phase, pcss ? t.size : 0.0); }
+#ifdef MEDIA
+        if (F.volumeCount > 0u && maxc(sh) > 0.0 && (t.kind >= 2u || (l.flags & LIGHT_CAST_SHADOW) != 0u)) sh *= volShadow(P0, wi, d, fract(phase + 0.7548776662 * float(k)), 12u);
+#endif
+        Es += es * sh; if (t.kind == 2u) Ci += fd * sh; else { Cd += fd * sh; Cs += fs * sh; }
+    }
+    // ---- environment ----
+    float bestScore = -1.0; vec3 bestE = vec3(0); float occ = ao.w;
+    for (int j = 0; j < b.count; j++) {
+        Lobe g = b.lobes[j];
+        if (lobeFamily(g.type) == LT_GGX) {
+            vec3 R, T; float nv = max(dot(g.N, wo), 1e-3); lobeGgxAlbedo(g, nv, R, T); R *= g.weight; T *= g.weight; albS += R + T; vec2 al = unpackHalf2x16(g.ab); float a = (g.type & LF_SINGULAR) != 0u ? 0.0 : sqrt(al.x * al.y), rough = sqrt(a); vec3 Rd = normalize(mix(reflect(-wo, g.N), g.N, a * a)); if (dot(Rd, s.Ng) < 0.0) Rd = normalize(Rd - s.Ng * dot(Rd, s.Ng) * 1.02);
+            if (maxc(R) > 0.0) { float so = mix(1.0, max(saturate(pow(nv + occ, exp2(-16.0 * a - 1.0)) - 1.0 + occ), 0.1), saturate(rough * 2.5)); /* ambient occlusion says nothing about a mirror direction: that is the screen-space ray's job */ vec3 E = envSpecular(Rd, rough) * R * so; Cg += E; Cu += E / so; float sc = lum(R) * (1.0 - 0.7 * rough); if (sc > bestScore) { bestScore = sc; bestE = E; q.Rd = packN(Rd); q.Rw = R; q.rough = rough; q.occ = so; } } // the winner is replaced by the traced result
+            if (maxc(T) > 0.0) { float eta = 1.0 / g.ior, k = 1.0 - eta * eta * (1.0 - nv * nv); vec3 Td = k > 0.0 ? -eta * wo + (eta * nv - sqrt(k)) * g.N : -wo; if (lum(T) > lum(q.Tw)) { q.Td = packN(normalize(Td)); q.trough = rough; } q.Tw += T; Cu += T * envSpecular(normalize(Td), rough); }
+        } else { vec3 A = g.weight * lobeAlbedo(g, wo); albD += A; if (!envSampled) { vec3 n = lobeFamily(g.type) >= LT_HAIR ? s.N /* g.N is the tangent here */ : (g.type & LF_T) != 0u && (g.type & LF_R) == 0u ? -g.N : g.N; vec3 m = min(b.lobes[j].weight, vec3(1)); Cu += A * envDiffuse(n); Ci += A * envDiffuse(n) * max(vec3(occ), ((2.0404 * m - 0.3324) * occ + (-4.7951 * m + 0.6417)) * occ * occ + (2.7552 * m + 0.6903) * occ); } } // multi-bounce AO fit, Jimenez 2016
+    }
+    if (maxc(b.sssWeight) > 0.0) { albD += b.sssWeight; vec3 e = envSampled ? vec3(0) : envDiffuse(b.sssN) * occ; if (!screenSss) { Ci += b.sssWeight * e; if (!envSampled) Cu += b.sssWeight * envDiffuse(b.sssN); } else {
+        T0Sss o; o.E = Es + e; if (!finite3(o.E)) o.E = vec3(0); o.inst = h.inst + 1u; o.weight = b.sssWeight; o.N = packN(b.sssN); o.pad = 0.0; vec3 A = b.sssAlbedo; o.d = b.sssRadius * vec3(sssEquivalent(b.sssMethod, A.x), sssEquivalent(b.sssMethod, A.y), sssEquivalent(b.sssMethod, A.z)); SssOut(pc.p[4] + 48ul * i).r = o; } }
+    if (maxc(b.transparent) > 0.0) { q.Tw += b.transparent; if (lum(b.transparent) > 0.5 * lum(q.Tw)) { q.Td = packN(r.D); q.trough = 0.0; } }
+    if (getInst(s.inst).lightTriBase != NONE && (getMat(s.material).flags & MAT_NO_LIGHT_SAMPLING) == 0u) q.emit = b.emission;
+    Cg -= bestE; C += Cd + Cs + Ci + Cg; q.z = viewDepth(px, h.t); float alpha = 1.0 - clamp(b.holdout, 0.0, 1.0);
+    if (!finite3(C)) C = vec3(0); RwV4(pc.p[1] + 16ul * i).v = vec4(C, alpha); ReqRef(pc.p[2] + 64ul * i).r = q; if (!front) return;
+    filmAdd(i, FS_ALBEDO, vec4(min(albD + albS, vec3(1)), 0)); filmAdd(i, FS_NORMAL, vec4(s.N, 0)); if (F.normalSlot != NONE) filmAdd(i, F.normalSlot, vec4(s.N, 0)); if ((F.filmPasses & 2u) != 0u) filmAdd(i, FS_AO, vec4(vec3(V4(pc.p[3] + 16ul * i).v.w * alpha), 0));
+    if (caught) { Cu += b.emission; filmAdd(i, F.catcherSlot + CS_CATCHER, vec4(finite3(Cu) ? Cu : vec3(0), 1)); if ((F.flags & FR_TRANSPARENT_FILM) == 0u && (F.envHidden & RAY_CAMERA) == 0u) filmAdd(i, F.catcherSlot + CS_BACKGROUND, vec4(envRadiance(r.D), 0)); return; }
+    if (F.filmPasses != 0u) { filmLight(i, FS_EMIT, b.emission); filmLight(i, FS_DIFF_DIR, Cd + (envSampled ? Ci : vec3(0))); if (!envSampled) filmLight(i, FS_DIFF_IND, Ci); filmLight(i, FS_GLOSS_DIR, Cs); filmLight(i, FS_GLOSS_IND, Cg); filmLight(i, FS_DIFF_COL, albD); filmLight(i, FS_GLOSS_COL, albS - min(q.Tw, albS)); filmLight(i, FS_TRANS_COL, q.Tw); }
+}
+void main() { Bsdf b; body(b); } // b by reference: see shadePath in pt_shade.comp

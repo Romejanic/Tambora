@@ -1,0 +1,95 @@
+#version 460
+// A short path-traced exposure for interactive work. Accumulate unfiltered lighting
+// at the previous projection, then filter in space without feeding blur back in.
+#include "lib/camera.glsl"
+#include "lib/adaptive.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+struct History { vec4 lightAge; vec4 normalDepth; vec4 tintAlpha; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) buffer HistoryRef { History h; };
+// Display history is separate from the lighting estimate. This keeps the spatial
+// filter out of the long accumulation and still antialiases thin defocused edges.
+uint64_t displayAddr(uint64_t bufferAddr, uint i) {
+    return bufferAddr + 48ul * F.width * F.height + 16ul * i;
+}
+uint64_t filmAddr(uint i, uint slot) { return F.film + 16ul * (uint64_t(i) * F.filmStride + slot); }
+vec4 film(uint i, uint slot) { return V4(filmAddr(i, slot)).v; }
+bool inside(ivec2 p) { return all(lessThan(uvec2(p), uvec2(F.width, F.height))); }
+uint indexOf(ivec2 p) { return uint(p.y) * F.width + uint(p.x); }
+float guideWeight(History a, History b, float depth, float tolerance) {
+    float dz = abs(depth - b.normalDepth.w) / max(1e-5, tolerance * depth);
+    vec3 dn = a.normalDepth.xyz - b.normalDepth.xyz;
+    vec3 dc = a.tintAlpha.rgb - b.tintAlpha.rgb;
+    return exp2(-dz * dz - 12.0 * dot(dn, dn) - 4.0 * dot(dc, dc) - 16.0 * abs(a.tintAlpha.w - b.tintAlpha.w));
+}
+void gatherHistory(ivec2 p, uint i) {
+    float n = float(pixelSamples(i, pc.u[1]));
+    vec4 c = film(i, FS_COMBINED) / n;
+    // Filter illumination rather than surface texture. Leave a floor on dark and metallic surfaces.
+    vec3 tint = mix(vec3(0.12), vec3(1), clamp(film(i, FS_ALBEDO).rgb / n, 0.0, 1.0));
+    History h;
+    h.normalDepth = vec4(film(i, FS_NORMAL).xyz / n, film(i, F.dataSlot).x);
+    h.tintAlpha = vec4(tint, clamp(c.w, 0.0, 1.0));
+    h.lightAge = vec4(c.rgb / tint, n);
+    vec4 display = vec4(0);
+    if (pc.u[2] != 0u && h.normalDepth.w > 0.0) {
+        vec3 pos = film(i, F.dataSlot + 1u).xyz;
+        float depth = -xfPoint(F.worldToCamPrev, pos).z;
+        // Vector.xy is the previous pixel minus the current pixel, in bottom-up coordinates.
+        vec2 q = vec2(p) + film(i, F.dataSlot + 3u).xy / n;
+        if (depth > 0.0 && all(greaterThan(q, vec2(-1))) && all(lessThan(q, vec2(F.width, F.height)))) {
+            ivec2 base = ivec2(floor(q)); vec2 f = fract(q);
+            vec3 sum = vec3(0); float weight = 0.0;
+            for (int k = 0; k < 4; k++) {
+                ivec2 offset = ivec2(k & 1, k >> 1); ivec2 r = base + offset;
+                if (!inside(r)) continue;
+                History old = HistoryRef(pc.p[0] + 48ul * indexOf(r)).h;
+                vec2 t = mix(1.0 - f, f, vec2(offset));
+                float v = t.x * t.y * guideWeight(h, old, depth, 0.03) * min(24.0, old.lightAge.w);
+                vec4 prev = V4(displayAddr(pc.p[0], indexOf(r))).v;
+                float a = t.x * t.y * max(0.0, 1.0 - 8.0 * abs(prev.w - h.tintAlpha.w));
+                // Defocus changes the visible surface even at a fixed camera pose.
+                // Only relax depth rejection for small movements of an opaque image.
+                if ((F.flags & FR_DOF) == 0u || h.tintAlpha.w < 1.0 || distance(q, vec2(p)) > 6.0)
+                    a *= max(0.0, 1.0 - abs(old.normalDepth.w - depth) / (0.06 * depth));
+                display += vec4(prev.rgb, 1.0) * a;
+                sum += old.lightAge.rgb * v; weight += v;
+            }
+            if (weight > 0.1) h.lightAge = vec4((sum + h.lightAge.rgb * n) / (weight + n), weight + n);
+        }
+    }
+    RwV4(filmAddr(i, F.filmStride - 1u)).v = display;
+    HistoryRef(pc.p[1] + 48ul * i).h = h;
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (!inside(p)) return;
+    uint i = indexOf(p); int stepPx = int(pc.u[0]);
+    if (stepPx == 0) { gatherHistory(p, i); return; }
+    History h = HistoryRef(pc.p[1] + 48ul * i).h;
+    vec3 center = stepPx == 1 ? h.lightAge.rgb : V4(pc.p[2] + 16ul * i).v.rgb;
+    float centerL = max(0.0, lum(center));
+    vec3 sum = center; float weight = 1.0;
+    // Increasing sample spacing covers a 31x31 support in four nine-tap passes.
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        if (x == 0 && y == 0) continue;
+        ivec2 r = p + ivec2(x, y) * stepPx; if (!inside(r)) continue;
+        uint j = indexOf(r); History b = HistoryRef(pc.p[1] + 48ul * j).h;
+        vec3 v = stepPx == 1 ? b.lightAge.rgb : V4(pc.p[2] + 16ul * j).v.rgb;
+        float w = guideWeight(h, b, h.normalDepth.w, 0.018 * float(stepPx)) * (x * y == 0 ? 0.6 : 0.36);
+        float l = max(0.0, lum(v)), delta = abs(centerL - l) / (centerL + l + 0.01);
+        if (stepPx > 1) w *= exp2(-delta * delta * min(h.lightAge.w, 10.0) * float(stepPx) * 0.35);
+        sum += w * v; weight += w;
+    }
+    vec3 result = sum / weight;
+    if (stepPx < 8) RwV4(pc.p[3] + 16ul * i).v = vec4(result, 0);
+    else {
+        vec4 raw = film(i, FS_COMBINED);
+        vec3 rgb = h.tintAlpha.rgb * result;
+        vec4 prev = film(i, F.filmStride - 1u);
+        // Shorter memory on stable surfaces to preserve moving specular highlights.
+        float blend = mix(0.8, 0.25, smoothstep(2.0, 9.0, h.lightAge.w));
+        rgb = rgb * (1.0 - blend * prev.a) + blend * prev.rgb;
+        if (!finite3(rgb) || (raw.a == 0.0 && raw.rgb == vec3(0))) rgb = vec3(0);
+        RwV4(displayAddr(pc.p[1], i)).v = vec4(rgb, h.tintAlpha.w);
+        RwV4(filmAddr(i, F.filmStride - 1u)).v = vec4(rgb, h.tintAlpha.w);
+    }
+}

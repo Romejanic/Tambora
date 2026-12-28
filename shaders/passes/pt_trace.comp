@@ -1,0 +1,13 @@
+#version 460
+// Closest hit for every queued path
+#include "lib/vm_entry.glsl"
+#include "lib/trace.glsl"
+#include "lib/path.glsl"
+layout(local_size_x = 64) in;
+void main() { // p[0] hits, p[1] paths, p[2] queue, p[3] counters ; u[0] counter index ; u[4] 1: dispatched by slot CNT_WIDE (lib/path.glsl)
+    uint qn = U32(pc.p[3] + 4ul * pc.u[0]).v, qi = QUEUE_INDEX; if (pc.u[4] != 0u && qn <= WIDE_PATHS) { if ((qi & 31u) != 0u) return; qi >>= 5; } /* dispatched by slot CNT_WIDE */ if (qi >= qn) return; uint i = U32(pc.p[2] + 4ul * qi).v; Path p = PathBuf(pc.p[1] + SZ_PATH * i).p; if ((p.flags & PS_SSS_EXIT) != 0u) return; // the walk already found the surface
+    uint f = p.flags & 255u; uint mask = (f & PF_CAMERA) != 0u ? RAY_CAMERA : (f & PF_VOLUME) != 0u ? RAY_VOLUME : (f & PF_TRANSMIT) != 0u ? RAY_TRANSMIT : (f & PF_DIFFUSE) != 0u ? RAY_DIFFUSE : RAY_GLOSSY;
+    Rng g = rngInit(uvec2(i % F.width, i / F.width), F.sampleIndex, F.seed, 512u + (p.depths & 63u));
+    Hit h = traceClosest(p.O, p.D, p.tmin, (f & PF_CAMERA) != 0u ? F.cam.farClip : 1e30, mask | 128u, p.width, p.spread, f, rand1(g));
+    HitRec o; o.t = h.inst == NONE ? -1.0 : h.t; o.inst = h.inst; o.prim = h.prim; o.bary = h.bary; HitBuf(pc.p[0] + SZ_HIT * i).h = o;
+}

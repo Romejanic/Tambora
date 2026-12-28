@@ -1,0 +1,55 @@
+#version 460
+// Light lists, one work group per 8 x 8 tile (lib/rt_tiles.glsl). Runs after the last reader of the lists in a frame (rt_shade). Candidates:
+// last frame's list (weights halved), each pixel's own light sample if it was not blocked, and its partners' samples it found unblocked.
+// They are merged by light in a hash table in shared memory; the TL_CAP strongest stay, and get slots in proportion to half their weight
+// plus half an equal share, at least one each.
+#include "lib/rt_tiles.glsl"
+#include "lib/rt_lowres.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+const uint HN = 256u, FIX = 256u; // hash slots ; weights in fixed point
+shared uint hId[HN], hW[HN], uniq[HN], outId[TL_CAP], outW[TL_CAP], nU;
+void insert(uint id, float w) {
+    if (id >= F.aliasCount) return; uint h = hash32(id) & (HN - 1u), q = uint(w * float(FIX) + 0.5); if (q == 0u) return;
+    for (uint k = 0u; k < HN; k++) { uint o = atomicCompSwap(hId[h], NONE, id); if (o == NONE || o == id) { atomicAdd(hW[h], q); return; } h = (h + 1u) & (HN - 1u); }
+}
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; uint l = gl_LocalInvocationIndex, tile = gl_WorkGroupID.y * RT.tilesX + gl_WorkGroupID.x, cap = min(RT.tileCap, TL_CAP);
+    for (uint k = l; k < HN; k += 64u) { hId[k] = NONE; hW[k] = 0u; } if (l == 0u) nU = 0u;
+    uint oldId = NONE; float oldW = 0.0; if ((RT.flags & RTF_LISTS_NEW) == 0u && l < tlCount(tile)) { oldId = tlWord(tile, TL_IDS + l); oldW = uintBitsToFloat(tlWord(tile, TL_W + l)); }
+    barrier();
+    insert(oldId, 0.5 * oldW);
+    if (px.x < F.width && px.y < F.height) {
+        uint i = px.y * F.width + px.x; Surf s = SURF(RT.surf, i);
+        if ((surfFlags(s) & (SF_VALID | SF_LIT | SF_OFF)) == (SF_VALID | SF_LIT)) {
+            ResDI r = DI(RT.di, i); if (r.W > 0.0 && VIS(i, 0u) != 0u) insert(r.id, 1.0);
+            for (uint k = 0u; k < RT.pairings; k++) { int j = pairOfLit(ivec2(px), k); if (j < 0 || VIS(i, 1u + k) == 0u) continue; ResDI q = DI(RT.di, uint(j)); if (q.W > 0.0) insert(q.id, 0.5); }
+        }
+    }
+    barrier();
+    for (uint k = l; k < HN; k += 64u) if (hId[k] != NONE) uniq[atomicAdd(nU, 1u)] = k;
+    barrier();
+    uint n = nU; for (uint u = l; u < n; u += 64u) { // rank by weight, ties by light id: the order of the atomics above must not show (equal renders stay equal)
+        uint w = hW[uniq[u]], id = hId[uniq[u]], rank = 0u; for (uint v = 0u; v < n && rank < cap; v++) { uint x = hW[uniq[v]]; rank += x > w || (x == w && hId[uniq[v]] < id) ? 1u : 0u; }
+        if (rank < cap) { outId[rank] = hId[uniq[u]]; outW[rank] = w; }
+    }
+    barrier();
+    uint m = min(n, cap); uint64_t base = RT.tiles + 4ul * uint64_t(tile) * TL_WORDS;
+    if (l < TL_CAP) { RwU32(base + 4ul * (TL_IDS + l)).v = l < m ? outId[l] : NONE; RwU32(base + 4ul * (TL_W + l)).v = floatBitsToUint(l < m ? float(outW[l]) / float(FIX) : 0.0); }
+    if (l == 0u) {
+        uint cnt[TL_CAP]; float sum = 0.0; for (uint e = 0u; e < m; e++) sum += float(outW[e]); uint used = 0u;
+        // Reserve one slot for every light and round the cumulative weights
+        // of the remaining slots. Equal weights then differ by at most one,
+        // and the first light cannot absorb an entire tile's rounding error.
+        float prefix = 0.0;
+        for (uint e = 0u; e < m; e++) {
+            prefix += float(outW[e]);
+            uint next = e + 1u == m ? TL_SLOTS - m : uint(round(float(TL_SLOTS - m) * prefix / sum));
+            cnt[e] = 1u + next - used;
+            used = next;
+        }
+        uint e = 0u, left = m > 0u ? cnt[0] : 0u;
+        for (uint w = 0u; w < TL_SLOTS / 4u; w++) { uint v = 0u; for (uint b = 0u; b < 4u; b++) { while (m > 0u && left == 0u && e + 1u < m) { e++; left = cnt[e]; } v |= e << (8u * b); if (left > 0u) left--; } RwU32(base + 4ul * (TL_PICK + w)).v = v; }
+        for (uint w = 0u; w < TL_CAP / 4u; w++) { uint v = 0u; for (uint b = 0u; b < 4u; b++) { uint k = 4u * w + b; v |= (k < m ? cnt[k] : 0u) << (8u * b); } RwU32(base + 4ul * (TL_CNT + w)).v = v; }
+        RwU32(base + 4ul * TL_N).v = m;
+    }
+}

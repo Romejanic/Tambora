@@ -1,0 +1,28 @@
+#version 460
+// Mean emitted radiance and flux estimate of every emissive triangle (input of the light alias table).
+// p[0] EmTri[] ; p[1] world positions, 9 floats per triangle, or 0 ; p[2] power, negative sign: emission by program ; u[0] first, u[1] count
+#define MAX_LOBES 1
+#define VM_EMISSION_ONLY 1
+#define VM_NO_RAYS 1
+#include "lib/spec.glsl"
+#include "lib/surface.glsl"
+#include "lib/vm.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer RwEm { EmTri t; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer RwTri { vec3 a, b, c; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer RwPower { uint v; };
+void keep(RwEm r, EmTri t) { r.t = t; RwPower(pc.p[2] + 4ul * (pc.u[0] + gl_GlobalInvocationID.x)).v = (floatBitsToUint(t.power) & 0x7fffffffu) | ((t.flags & EM_PROGRAM) != 0u ? 0x80000000u : 0u); }
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.u[1]) return; RwEm r = RwEm(pc.p[0] + 32ul * (pc.u[0] + gl_GlobalInvocationID.x)); EmTri t = r.t; Instance I = getInst(t.instance); Mesh m = getMesh(I.mesh); Material M = getMat(instMaterial(I, m, t.prim));
+    t.power = 0.0; t.Le = vec3(0); t.flags = 0u; if ((M.flags & MAT_EMISSIVE) == 0u || (M.flags & MAT_NO_LIGHT_SAMPLING) != 0u || M.pcSurface == NONE) { keep(r, t); return; }
+    uvec3 ix = triIdx(m, t.prim); vec3 a = xfPoint(I.toWorld, meshPos(m, ix.x, 0.0)), b1 = xfPoint(I.toWorld, meshPos(m, ix.y, 0.0)), c1 = xfPoint(I.toWorld, meshPos(m, ix.z, 0.0)); float area = 0.5 * length(cross(b1 - a, c1 - a)); if (pc.p[1] != 0ul) { RwTri w = RwTri(pc.p[1] + 36ul * (pc.u[0] + gl_GlobalInvocationID.x)); w.a = a; w.b = b1; w.c = c1; }
+    // Both sides: a material may emit from its back only (Geometry node, Backfacing), and a lamp that light sampling does not know is found by chance alone
+    bool varies = (M.flags & MAT_SPATIAL_EMISSION) != 0u; uint n = varies ? 16u : 1u; vec3 sum[2] = vec3[2](vec3(0), vec3(0));
+    for (uint j = 0u; j < 2u * n; j++) { // single interpreter call site
+        uint k = j >> 1; bool back = (j & 1u) != 0u; vec2 u = fract(vec2(0.5) + float(k) * vec2(0.7548776662466927, 0.5698402909980532)); float s = sqrt(u.x); vec2 b = varies ? vec2(s * (1.0 - u.y), s * u.y) : vec2(1.0 / 3.0);
+        ShadeData sd = loadSurface(t.instance, t.prim, b, vec3(0, 0, -1), 1.0, 0.0, 0.0); if (sd.backface != back) { sd.Ng = -sd.Ng; sd.N = -sd.N; } sd.I = sd.Ng; sd.backface = back; sd.pathFlags = PF_DIFFUSE | PF_REFLECT; sd.depth = sd.diffuseDepth = 1u; Bsdf f; bsdfInit(f, sd.Ng, true); f.Ns = sd.N; vmSurface(M.pcSurface, sd, f); vec3 e = max(f.emission, vec3(0)); if (finite3(e)) sum[j & 1u] += e;
+    }
+    float A = lum(sum[0]), B = lum(sum[1]), top = max(A, B); uint plus = (I.flags & INST_NEGATIVE_SCALE) != 0u ? EM_MINUS : EM_PLUS; t.flags = varies ? EM_PROGRAM | ((M.flags & MAT_EMISSION_FIXED) != 0u ? EM_FIXED : 0u) : 0u; // front: the side the winding points to, also under mirroring
+    if (min(A, B) < 1e-4 * top) { t.Le = (A > B ? sum[0] : sum[1]) / float(n); t.power = lum(t.Le) * area * PI; t.flags |= A > B ? plus : plus ^ (EM_PLUS | EM_MINUS); }
+    else { bool same = maxc(abs(sum[0] - sum[1])) <= 1e-3 * top; t.Le = (same ? sum[0] : 0.5 * (sum[0] + sum[1])) / float(n); t.power = lum(t.Le) * area * TWO_PI; if (!same) t.flags |= EM_PROGRAM; } keep(r, t);
+}

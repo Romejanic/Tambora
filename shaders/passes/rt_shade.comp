@@ -1,0 +1,92 @@
+#version 460
+// VARIANT GROUPS -DGROUPS=1
+// Final shading of the resampled light: own sample and the spatial partners' samples are all evaluated with the full material and added with pairwise MIS
+// weights (Hedstrom 2026, eq. 11) whose targets include visibility. Nothing is picked at random here, which keeps colour noise out.
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "lib/spec.glsl"
+#include "lib/surface.glsl"
+#include "lib/vm.glsl"
+#include "lib/lights.glsl"
+#include "lib/trace.glsl"
+#include "lib/vm_rays.glsl"
+#include "lib/path.glsl"
+#include "lib/adaptive.glsl"
+#include "lib/alpha_resolve.glsl"
+#include "lib/reservoir.glsl"
+#include "lib/rt_tiles.glsl"
+#include "lib/rt_lowres.glsl"
+#include "lib/groups.glsl"
+#include "lib/bsdf_store.glsl"
+#include "lib/sss_start.glsl"
+#ifdef GROUPS // light groups. The light sample at x2 belongs to one lamp (X2.pad), the tail film keeps its light per group, so a borrowed x2 can be split as well as the own one
+vec3 groupLo(uint j, uint k) { X2 x = X2R(j); return x.kind == X2_SURFACE ? (x.pad == k ? unpackC(x.Ld) : vec3(0)) + unpackC(x.Td) * tailLight(j, 1u + k) : vec3(0); }
+vec3 groupLs(uint i, uint k, bool lost) { // the light only the own pixel sees; lost: rt_gi_init put Lo there because x2 cannot be reused
+    X2 x = X2R(i); if (x.kind == X2_TAIL) return tailLight(i, 1u + k); if (x.kind != X2_SURFACE) return vec3(0); vec3 all = tailLight(i, 0u), L = unpackC(x.Ts) * tailLight(i, 1u + k) + (lost ? groupLo(i, k) : vec3(0));
+    if (x.pad == k) L += max(unpackC(x.Ls) - unpackC(x.Ts) * all - (lost ? unpackC(x.Ld) + unpackC(x.Td) * all : vec3(0)), vec3(0)); return L;
+}
+float clampShare(vec3 L, bool indirect) { float m = maxc(L); return m > 0.0 ? maxc(clampContribution(L, indirect)) / m : 1.0; }
+#endif
+layout(local_size_x = 8, local_size_y = 8) in;
+void body(BSDF_REF Bsdf b) { // p[0] hits, p[6] closures of rt_gbuf ; u[0] as there
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; Surf sf = SURF(RT.surf, i); if ((surfFlags(sf) & (SF_VALID | SF_OFF)) != SF_VALID) return; GBuf gb = GBUF(i); HitRec h = HitBuf(pc.p[0] + SZ_HIT * i).h;
+    if (pc.u[0] == 0u || !bsdfRestore(b, pc.p[6], i, F.width * F.height)) { // not kept by rt_gbuf: the same steps again
+        ShadeData s = loadSurface(h.inst, h.prim, h.bary, gb.D, h.t, gb.width, F.shutterTime); s.pathFlags = PF_CAMERA | PF_SINGULAR; s.depth = 0u; bsdfInit(b, s.Ng, !s.backface); b.Ns = s.N; gNodeSeed = hash2(i, 0u); vmSurface(getMat(s.material).pcSurface, s, b); if ((getMat(s.material).flags & MAT_HAS_ALPHA) != 0u && !alphaKept(s.inst)) resolveAlpha(b);
+        if ((RT.flags & RTF_REALTIME) != 0u) nearMirrors(b);
+        gWalk = vec3(0); if (sssWalks(b, s, false)) { gWalk = b.sssWeight; b.sssWeight = vec3(0); } // that part went into the object from the G-buffer pass
+    }
+    Groups t = groupTotals(b); vec3 wo = -gb.D, dd = vec3(0), id = vec3(0), sd = vec3(0), si = vec3(0); float K = float(F.lightCandidates);
+    uint pj[2]; bool ok[2]; bool few = (surfFlags(sf) & SF_HALF) != 0u; float S1 = 0.0, S2 = 0.0; ResDI d0 = DI(RT.di, i); ResGI g0 = GI(RT.gi, i);
+    for (uint k = 0u; k < RT.pairings; k++) { int j = pairOfLit(ivec2(px), k); pj[k] = uint(j); ok[k] = j >= 0 && pairOk(sf, SURF(RT.surf, j)); if (ok[k]) { S1 += DI(RT.di, j).c; S2 += GI(RT.gi, j).c; } }
+#ifdef GROUPS
+    vec3 gdd[3], gsd[3], gid[3], gsi[3]; uint gl[3], gj[3]; for (int a = 0; a < 3; a++) { gdd[a] = gsd[a] = gid[a] = gsi[a] = vec3(0); gl[a] = NONE; gj[a] = i; }
+#endif
+    for (uint a = 0u; a <= RT.pairings; a++) { // a = 0: own samples
+        if (a > 0u && !ok[a - 1u]) continue; uint j = a == 0u ? i : pj[a - 1u]; LightSample l;
+        // direct
+        ResDI r = a == 0u ? d0 : DI(RT.di, j); uint vis = VIS(i, a); if (r.W > 0.0 && vis != 0u) {
+            float pc0 = targetDI(sf, wo, r.id, r.u, l), m;
+            if (a == 0u) { m = d0.c; for (uint k = 0u; k < RT.pairings; k++) if (ok[k]) { LightSample q; float P = VIS(pj[k], 1u + k) != 0u ? targetDI(SURF(RT.surf, pj[k]), -GBUF(pj[k]).D, r.id, r.u, q) : 0.0, n = S1 * P + d0.c * pc0; if (n > 0.0) m += DI(RT.di, pj[k]).c * d0.c * pc0 / n; } m /= S1 + d0.c; }
+            else { LightSample q; float P = targetDI(SURF(RT.surf, j), -GBUF(j).D, r.id, r.u, q), n = S1 * P + d0.c * pc0; m = n > 0.0 ? r.c / (S1 + d0.c) * S1 * P / n : 0.0; }
+            if (l.valid && m > 0.0) {
+                GroupEval e = groupEval(b, wo, l.wi, t); bool back = dot(l.wi, b.Ng) < 0.0; float q = lightPickPdf(r.id) * l.pdf * K, fs = back ? l.factors.z : l.factors.y, wg = 1.0, ws = 1.0; if (!l.delta && (l.flags & LIGHT_MIS) != 0u) { float qg = few ? 0.0 : pickCount(i, r.id) * l.pdf; wg = few ? 1.0 : qg / (qg + e.pg); ws = q / (q + e.ps); }
+                vec3 L = l.Le * unpackE5(vis) * (r.W * m / l.pdf); if ((RT.flags & RTF_EMITK) != 0u) { uint k = U32(RT.emitK + 4ul * (uint64_t(i) * 3ul + a)).v; if (k == EMITK_OWN) k = U32(RT.emitK + 12ul * uint64_t(j)).v; L *= unpackE5(k); } vec3 cd = e.gd * (l.factors.x * wg) * L, cs = (e.gs * wg + e.s * ws) * fs * L; dd += cd; sd += cs;
+#ifdef GROUPS
+                gl[a] = lightGroupOf(r.id); gdd[a] = cd; gsd[a] = cs;
+#endif
+            }
+        }
+        // indirect
+        ResGI q = a == 0u ? g0 : GI(RT.gi, j); vis = a == 0u ? 1u : VIS(i, 2u + a); if (q.W > 0.0 && vis != 0u) {
+            float pc0 = targetGI(sf, wo, q), m;
+            if (a == 0u) { m = g0.c; for (uint k = 0u; k < RT.pairings; k++) if (ok[k]) { float P = VIS(pj[k], 3u + k) != 0u ? targetGI(SURF(RT.surf, pj[k]), -GBUF(pj[k]).D, q) : 0.0, n = S2 * P + g0.c * pc0; m += GI(RT.gi, pj[k]).c * (n > 0.0 ? g0.c * pc0 / n : 1.0); } m /= S2 + g0.c; }
+            else { float P = targetGI(SURF(RT.surf, j), -GBUF(j).D, q), n = S2 * P + g0.c * pc0; m = n > 0.0 ? q.c / (S2 + g0.c) * S2 * P / n : 0.0; }
+            if (m > 0.0) { vec3 wi; float d, G = geomX2(sf.P, q, wi, d); GroupEval e = groupEval(b, wo, wi, t); vec3 w = vec3(G * q.W * m); if (a > 0u) w *= unpackE5(vis); vec3 L = unpackC(q.Lo) * w; id += e.gd * L; si += e.gs * L;
+#ifdef GROUPS
+                gj[a] = j; gid[a] = e.gd * w; gsi[a] = e.gs * w;
+#endif
+            }
+        }
+    }
+    // what only the own G ray knows: emitters it hit, and the view-dependent light of x2
+    X2 x = X2R(i); vec3 E = few ? vec3(0) : unpackC(x.E), Ls = x.kind == X2_NONE ? vec3(0) : unpackC(x.Ls), fd = unpackC(gb.fd), fs = unpackC(gb.fs); dd += fd * E; sd += fs * E; id += fd * Ls; si += fs * Ls;
+    if ((RT.flags & (RTF_REALTIME | RTF_LOWRES)) != 0u) { float hd = x.kind == X2_SURFACE ? length(x.P - sf.P) : g0.W > 0.0 ? length(g0.x2 - sf.P) : 1e4; vec3 A = clampContribution(dd, false) + clampContribution(id, true), B = clampContribution(sd, false) + clampContribution(si, true); if (!finite3(A)) A = vec3(0); if (!finite3(B)) B = vec3(0); uint64_t o = RT.lit + 32ul * uint64_t(i); RwV4(o).v = vec4(A, hd); RwV4(o + 16ul).v = vec4(B, hd); }
+#ifdef GROUPS
+    { float kdd = clampShare(dd, false), ksd = clampShare(sd, false), kid = clampShare(id, true), ksi = clampShare(si, true); bool lost = x.kind == X2_SURFACE && (surfFlags(sf) & SF_GI) != 0u && g0.W == 0.0;
+      for (uint k = 0u; k < F.lightGroupCount; k++) {
+          vec3 L = (fd * kid + fs * ksi) * groupLs(i, k, lost); for (int a = 0; a < 3; a++) { if (gl[a] == k) L += gdd[a] * kdd + gsd[a] * ksd; vec3 wd = gid[a] * kid + gsi[a] * ksi; if (maxc(wd) > 0.0) L += wd * groupLo(gj[a], k); }
+          if ((RT.flags & RTF_DIM_FIRST) != 0u) L *= RwV4(RT.medT + 16ul * uint64_t(i)).v.rgb;
+          filmGroup(i, k, L);
+      } }
+#endif
+    if ((RT.flags & RTF_DIM_FIRST) != 0u) { vec3 m = RwV4(RT.medT + 16ul * uint64_t(i)).v.rgb; dd *= m; sd *= m; id *= m; si *= m; } // media in front of the surface
+    dd = countable(dd); sd = countable(sd); id = countable(id); si = countable(si);
+    dd = clampContribution(dd, false); sd = clampContribution(sd, false); id = clampContribution(id, true); si = clampContribution(si, true);
+    if (F.rest != 0ul) { RestRef(F.rest + SZ_REST * i).a.sum += dd + sd + id + si;
+        if (F.filmPasses != 0u) { RestLightRef l = RestLightRef(restLight(i)); l.a.diffDir += dd; l.a.diffInd += id; l.a.glossInd += si; if ((surfFlags(sf) & SF_TRANSMITS) != 0u && (getMat(instMaterial(getInst(h.inst), getMesh(getInst(h.inst).mesh), h.prim)).flags & MAT_REFRACTS) != 0u) l.a.transDir += sd; else l.a.glossDir += sd; }
+        return;
+    }
+    if ((RT.flags & RTF_REALTIME) == 0u) filmAdd(i, FS_COMBINED, vec4(dd + sd + id + si, 0)); if (F.filmPasses != 0u || F.shineSlot != NONE) { bool tr = (surfFlags(sf) & SF_TRANSMITS) != 0u && (getMat(instMaterial(getInst(h.inst), getMesh(getInst(h.inst).mesh), h.prim)).flags & MAT_REFRACTS) != 0u; filmShine(i, tr ? si : sd + si); if (F.filmPasses != 0u) { filmAdd(i, FS_DIFF_DIR, vec4(dd, 0)); filmAdd(i, FS_DIFF_IND, vec4(id, 0)); filmAdd(i, tr ? FS_TRANS_DIR : FS_GLOSS_DIR, vec4(sd, 0)); filmAdd(i, FS_GLOSS_IND, vec4(si, 0)); } }
+}
+void main() { Bsdf b; body(b); } // b by reference: see shadePath in pt_shade.comp

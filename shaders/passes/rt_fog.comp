@@ -1,0 +1,16 @@
+#version 460
+// Real time, light that surfaces send into media (one ray per half resolution pixel, t0_volume.comp): blurred over pixels of similar depth, then averaged over frames.
+// Values are factors of the light the media on a ray scatter, so smoke keeps its detail. p[0] rays' light, p[1] march, p[2] history, p[3] result (rgb, frames in it)
+#include "lib/rt_history.glsl"
+#include "lib/volume_upsample.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    ivec2 c = ivec2(gl_GlobalInvocationID.xy), sz = volHalfSize(); if (any(greaterThanEqual(c, sz))) return; uint i = uint(c.y * sz.x + c.x); float t = VolHalfRef(pc.p[1] + SZ_VOLHALF * i).h.t, n = 0.0, s = 0.0; vec3 a = vec3(0); vec4 q[49]; uint k = 0u;
+    for (int y = -3; y <= 3; y++) for (int x = -3; x <= 3; x++) { ivec2 p = c + 2 * ivec2(x, y); if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, sz))) continue; uint j = uint(p.y * sz.x + p.x); VolHalf o = VolHalfRef(pc.p[1] + SZ_VOLHALF * j).h; if (o.W <= 0.0) continue; float d = min(abs(o.t - t) / min(o.t, t), 1e3); q[k] = vec4(V4(pc.p[0] + 16ul * j).v.rgb, exp(-float(x * x + y * y) / 6.0) / (1.0 + sqr(d * 10.0))); n += q[k].w; s += q[k].w * lum(q[k].rgb); k++; }
+    if (n <= 0.0) { RwV4(pc.p[3] + 16ul * i).v = vec4(0); return; } s = 4.0 * s / n; for (uint j = 0u; j < k; j++) { float l = lum(q[j].rgb); a += q[j].w * q[j].rgb * (l > s ? s / l : 1.0); } a /= n; // a ray that found a lamp's hot spot counts as four average ones at most
+    vec4 H = vec4(0); if (RT.age > 0u) { // follow the middle of what the ray crosses
+        CamRay r = camRay(vec2(volHalfPixel(c)) + 0.5, vec2(0.5), 0.0); float zp; vec2 was = (prevPixel(r.O + r.D * min(0.5 * t, 2.0 * F.sceneRadius), zp) - 0.5) * 0.5 - 0.25; ivec2 b = ivec2(floor(was)); vec2 f = was - vec2(b); float w = 0.0;
+        if (all(greaterThan(was, vec2(-1))) && all(lessThan(was, vec2(sz)))) for (int j = 0; j < 4; j++) { ivec2 o = ivec2(j & 1, j >> 1), p = b + o; if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, sz))) continue; vec4 h = V4(pc.p[2] + 16ul * uint(p.y * sz.x + p.x)).v; float g = mix(1.0 - f.x, f.x, float(o.x)) * mix(1.0 - f.y, f.y, float(o.y)); if (h.w <= 0.0) continue; H += g * h; w += g; } if (w > 0.01) H /= w; else H = vec4(0);
+    }
+    float N = min(H.w + 1.0, (RT.flags & RTF_CHANGED) != 0u ? 8.0 : 48.0); a = mix(H.rgb, a, 1.0 / N); RwV4(pc.p[3] + 16ul * i).v = finite3(a) ? vec4(a, N) : vec4(0);
+}

@@ -1,0 +1,15 @@
+#version 460
+// Cache upkeep. mode 0: the paths that went on from x2 deposit what they found ; mode 1: folds this frame's deposits into the running mean, forgets unused cells
+#include "lib/rt_cache.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() { // u[0] mode
+    if (pc.u[0] == 0u) {
+        uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; X2 x = X2R(i); if (x.kind != X2_SURFACE || x.pad == NONE || (RT.flags & RTF_REALTIME) != 0u && x.Td == uvec2(0)) return; /* stills: pad = share of a cosine ray this ray stands for, see rt_hit */
+        vec3 L = V4(RT.tail + 16ul * uint64_t(i)).v.rgb; if ((RT.flags & RTF_REALTIME) == 0u) L *= uintBitsToFloat(x.pad); if (!finite3(L)) return; vec3 N = unpackN(x.n); uint c = cellFind(x.P, N, cellSize(x.P), true); if (c == NONE) return; Rng g = rngInit(px, F.sampleIndex, F.seed, 700u); vec3 q = min(L, vec3(2048.0)) * CACHE_FIX + rand3(g);
+        for (uint k = 0u; k < 3u; k++) atomicAdd(CELLACC(c, k), uint(q[k])); atomicAdd(CELLACC(c, 3u), 1u); return;
+    }
+    uint i = gl_WorkGroupID.y * 65536u + gl_WorkGroupID.x * 64u + gl_LocalInvocationIndex; if (i > RT.cacheMask) return; CacheCell c = CELL(i); if (c.key == 0u) return;
+    uint n = CELLACC(i, 3u); c.idle++;
+    if (n > 0u) { vec3 m = vec3(CELLACC(i, 0u), CELLACC(i, 1u), CELLACC(i, 2u)) / (CACHE_FIX * float(n)); float o = min(c.n, float(RT.cacheCap)); c.B = packC(mix(unpackC(c.B), m, float(n) / (o + float(n)))); c.n = o + float(n); c.idle = 0u; for (uint k = 0u; k < 4u; k++) CELLACC(i, k) = 0u; }
+    if (c.idle > 120u) c = CacheCell(0u, 0u, uvec2(0), 0.0, 0u); CELL(i) = c;
+}

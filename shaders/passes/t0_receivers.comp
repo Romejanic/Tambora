@@ -1,0 +1,43 @@
+#version 460
+// VARIANT MIPS -DMIPS=1
+// Where do the shadow tiles have visible receivers? Geometry that shades none of them is not drawn (after Bittner et al. 2011, "Shadow caster culling for efficient shadow mapping").
+// p[0] hits ; p[1] hits behind glass or 0 ; p[2] receiver masks
+#include "lib/camera.glsl"
+#include "lib/shadow_cull.glsl"
+#include "lib/path.glsl"
+#include "lib/screen.glsl"
+#ifdef MIPS
+layout(local_size_x = 16, local_size_y = 16) in;
+void main() { // one group per tile
+    uvec2 c = gl_LocalInvocationID.xy; uint t = gl_WorkGroupID.x;
+    for (uint l = 1u; l <= 5u; l++) {
+        if (all(lessThan(c, uvec2(RECV_N >> l)))) { uint m = 0u; for (uint k = 0u; k < 4u; k++) m = max(m, MaskRef(recvCell(pc.p[2], t, l - 1u, c * 2u + uvec2(k & 1u, k >> 1u))).v); MaskRef(recvCell(pc.p[2], t, l, c)).v = m; }
+        memoryBarrierBuffer(); barrier();
+    }
+}
+#else
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer T0Ref { T0Light l; };
+void mark(vec3 P) {
+    for (uint k = 0u; k < F.t0LightCount; k++) {
+        T0Light L = T0Ref(F.t0Lights + 64ul * k).l;
+        for (uint i = 0u; i < L.tileCount; i++) {
+            ShadowTile t = tileAt(L.firstTile + i); vec3 p = xfPoint(t.view, P); float d = -p.z; if (t.kind == 0u && d <= t.nearZ) continue;
+            vec2 uv = p.xy * t.proj.xy / (t.kind == 0u ? d : 1.0) * 0.5 + 0.5; if (any(lessThan(uv, vec2(0))) || any(greaterThanEqual(uv, vec2(1)))) continue;
+            uint64_t a = recvCell(pc.p[2], L.firstTile + i, 0u, uvec2(uv * float(RECV_N))); uint v = floatBitsToUint(max(d, 1e-9)); if (MaskRef(a).v < v) atomicMax(MaskRef(a).v, v);
+            if (all(greaterThan(uv, vec2(0.02))) && all(lessThan(uv, vec2(0.98)))) break; // near an edge the lookup may fall through to the next tile
+        }
+    }
+}
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x < int(F.width) && px.y < int(F.height)) {
+        CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0); HitRec h = hitAt(pc.p[0], px); if (h.inst < F.instanceCount) mark(r.O + r.D * h.t);
+        if (pc.p[1] != 0ul) { HitRec b = hitAt(pc.p[1], px); if (b.inst < F.instanceCount && (b.inst != h.inst || b.prim != h.prim)) mark(r.O + r.D * b.t); }
+    }
+    // Media are lit along the whole ray. They are smooth, so points on every eighth pixel do (the one at 4, 4 of each 8 x 8 block, 32 points on its ray, one per
+    // invocation of the block); the cull pass widens the marked cells by one.
+    uint k = gl_LocalInvocationIndex; ivec2 q = (px & ~7) + 4;
+    if (F.volumeCount > 0u && k < 32u && q.x < int(F.width) && q.y < int(F.height)) { CamRay r = camRay(vec2(q) + 0.5 + F.jitter, vec2(0.5), 0.0); HitRec h = hitAt(pc.p[0], q); float e = min(h.inst == NONE ? r.tmax : h.t, length(0.5 * (F.sceneMin + F.sceneMax) - r.O) + F.sceneRadius); mark(r.O + r.D * (e * (float(k) + 0.5) / 32.0)); }
+}
+#endif

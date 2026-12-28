@@ -1,0 +1,29 @@
+#version 460
+// Starts one path per pixel. RASTER variant: hits already come from the visibility buffer. Otherwise traces primary rays
+// (depth of field, motion blur, panoramas).
+// VARIANT RASTER -DRASTER=1
+#ifndef RASTER
+#include "lib/vm_entry.glsl"
+#include "lib/trace.glsl"
+#endif
+#include "lib/camera.glsl"
+#include "lib/path.glsl"
+#include "lib/shade_data.glsl"
+#include "lib/adaptive.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() { // p[0] hits, p[1] paths: both of this sample of the wavefront, whose first slot is u[7] ; p[2] queue, p[3] counters
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; if (pixelDone(i)) { if (F.rt != 0ul) PathBuf(pc.p[1] + SZ_PATH * i).p.T = vec3(0); return; } // tiers 1 and 2 have no queue here: the path of the last sample must not scatter again in a medium
+    Rng g = rngInit(px, F.sampleIndex, F.seed, 0u); vec2 j = F.jitter;
+#ifndef RASTER
+    j = filterSample(rand2(g));
+#endif
+    CamRay r = camRay(vec2(px) + 0.5 + j, rand2(g), F.shutterTime);
+    // rt_gbuf builds its own primary queues. Leave CNT_NEXT empty for the first realtime tail bounce.
+    if (F.rt == 0ul) RwU32(pc.p[2] + 4ul * atomicAdd(RwU32(pc.p[3] + 4ul * CNT_NEXT).v, 1u)).v = i + pc.u[7];
+    Path p; p.O = r.O; p.D = r.D; p.pdf = 0.0; p.T = vec3(1); p.flags = PF_CAMERA | PF_SINGULAR | PS_SINGULAR_ONLY; p.depths = 0u; p.width = r.width0; p.spread = r.spread; p.minPdf = 1e30; p.tmin = max(r.tmin, 0.0);
+    if (r.tmax < 0.0) p.T = vec3(0);
+#ifndef RASTER
+    Hit h = traceClosest(r.O, r.D, r.tmin, r.tmax, RAY_CAMERA | 128u, r.width0, r.spread, PF_CAMERA, (F.flags & FR_ALPHA_KEPT) != 0u ? -1.0 - rand1(g) : rand1(g)); HitRec o; o.t = h.inst == NONE ? -1.0 : h.t; o.inst = h.inst; o.prim = h.prim; o.bary = h.bary; HitBuf(pc.p[0] + SZ_HIT * i).h = o;
+#endif
+    PathBuf(pc.p[1] + SZ_PATH * i).p = p;
+}

@@ -1,0 +1,69 @@
+#version 460
+// Denoiser inputs: light divided by albedo, guides, motion. Pixels that show a mirror or clear glass are described by the first rough surface behind it
+// ("primary surface replacement"): its virtual position lies on the camera ray at the length of the whole path.
+#include "lib/rt_history.glsl"
+#include "lib/rt_images.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+vec4 sf(uint i, uint k) { return V4(RT.sfilm + 16ul * (uint64_t(i) * SF_SLOTS + k)).v; }
+void filmAddSharp(uint i, vec3 L) { RwV4 r = RwV4(RT.sfilm + 16ul * (uint64_t(i) * SF_SLOTS + SFS_SHARP)); r.v.rgb += L; }
+// OIDN 3 follows one motion per pixel. Where a smooth surface shows little but its reflection, that of the mirror image: the point of the surface where the camera before saw the same image (h: how far away the mirrored thing is)
+vec3 mirrorPoint(ivec2 c, Surf s, vec3 D, vec3 N, float h) {
+    float bend = 0.0, n = 0.0; for (int k = 0; k < 4; k++) { // curvature: a convex surface draws the image closer
+        const ivec2 o = c + ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1))[k]; if (any(lessThan(o, ivec2(0))) || any(greaterThanEqual(o, ivec2(F.width, F.height)))) continue;
+        const Surf q = SURF(RT.surf, uint(o.y) * F.width + uint(o.x)); if ((surfFlags(q) & SF_VALID) == 0u || q.inst != s.inst) continue; const vec3 d = q.P - s.P; const float l = dot(d, d); if (l <= 0.0) continue; bend += dot(unpackN(q.N) - N, d) / l; n++;
+    }
+    const float k = 1.0 + 2.0 * h * bend / max(n, 1.0); if (k < 0.05) return s.P; // concave: the image flips over, no use following it
+    const vec3 V = s.P + D * (h / k), E = vec3(F.cam.toWorldPrev.r0.w, F.cam.toWorldPrev.r1.w, F.cam.toWorldPrev.r2.w), w = V - E; const float a = dot(w, N); if (abs(a) < 1e-6) return s.P;
+    const float t = dot(s.P - E, N) / a; return t > 0.0 && t < 1.0 ? E + w * t : s.P;
+}
+// OIDN 3: clear glass or a mirror whose shapes are hardly wider than a pixel (ribs, rods, a bottle far away). In it every pixel and frame shows something else: as a guide that is noise, and the picture moves with the glass, not with what lies behind.
+bool ribbed(ivec2 c, Surf s) {
+    float n = 0.0, turned = 0.0; const vec3 N = unpackN(s.Ng); for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        const ivec2 o = c + ivec2(x, y); if (x == 0 && y == 0 || any(lessThan(o, ivec2(0))) || any(greaterThanEqual(o, ivec2(F.width, F.height)))) continue;
+        const Surf q = SURF(RT.surf, uint(o.y) * F.width + uint(o.x)); if ((surfFlags(q) & SF_VALID) == 0u || q.inst != s.inst) continue; n++; if (dot(unpackN(q.Ng), N) < 0.97) turned++;
+    }
+    return n >= 6.0 && turned >= 0.3 * n;
+}
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; Surf s = SURF(RT.surf, i); GBuf g = GBUF(i); uint at = i; // the pixel whose sharp ray describes this one
+    if (RT.denoiser == DN_OIDN3 && (surfFlags(s) & (SF_VALID | SF_BACK)) == (SF_VALID | SF_BACK)) { // a pane shows what lies behind it, whatever the lot of this pixel was: else the picture that guides the filter has holes, others in every frame
+        float best = 1e9; for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+            const ivec2 o = ivec2(px) + ivec2(x, y); const float d = float(x * x + y * y); if (d >= best || any(lessThan(o, ivec2(0))) || any(greaterThanEqual(o, ivec2(F.width, F.height)))) continue;
+            const uint j = uint(o.y) * F.width + uint(o.x); const Surf t = SURF(RT.surf, j); if ((surfFlags(t) & (SF_VALID | SF_BACK)) == SF_VALID && t.inst == s.inst) { best = d; at = j; }
+        }
+    }
+    const bool mirrored = (surfFlags(s) & SF_BACK) != 0u && at == i; vec4 S = sf(i, FS_COMBINED), q = sf(at, SFS_GUIDE), D = vec4(0), L = vec4(0);
+    bool valid = (surfFlags(s) & SF_VALID) != 0u, replaced = q.y > 0.0 && (RT.denoiser != DN_OIDN3 || !valid || ((surfFlags(s) & SF_LIT) == 0u || surfAlpha(s) < 0.0025) && unpackHalf2x16(s.dsLum).x < 0.05); /* OIDN 3: only mirrors and clear glass, not the coat that a lot picked */ vec3 eye = s.P - g.D * s.t, P = s.P, N = unpackN(s.N), Pp = prevPlace(i, s); float rough = sqrt(surfAlpha(s)), mat = 0.0; bool dn = valid;
+    if (valid) { D = V4(RT.lit + 32ul * uint64_t(i)).v; L = V4(RT.lit + 32ul * uint64_t(i) + 16ul).v; }
+    // The light of the surface itself and what the sharp ray brings have different colours and neighbours: each gets a channel of its own, demodulated by its own albedo. The guides come from the stronger one (rt_gbuf).
+    vec3 own = valid ? unpackE5(g.dAlb) + unpackE5(g.sAlb) : vec3(0), a = max(sf(at, FS_ALBEDO).rgb, vec3(0.02));
+    const bool mirrors = RT.denoiser == DN_OIDN3 && valid && !replaced && rough < 0.35 && lum(unpackE5(g.sAlb)) > lum(unpackE5(g.dAlb)); vec3 shown = vec3(0);
+    const bool front = valid && !replaced && ((surfFlags(s) & SF_CLEAR) != 0u || (surfFlags(s) & SF_SPLIT) != 0u && ((px.x + px.y) & 1u) == 0u);
+    const bool ribs = RT.denoiser == DN_OIDN3 && valid && replaced && ribbed(ivec2(px), s); if (ribs) a = vec3(1);
+    if (valid && (surfFlags(s) & SF_TURNS) != 0u && mirrorTurn(ivec2(px))) { // what a clear coat mirrors, described by the thing in the mirror. The surface's own light comes from the neighbours (rt_compose); its albedos wait here
+        P = Pp = eye + g.D * (replaced ? q.y : s.t + clamp(q.x, 0.0, 1e4)); N = replaced ? reflect(safeNormalize(sf(i, FS_NORMAL).xyz, N), N) : N; rough = replaced ? q.z : 0.0; mat = 1.0;
+        g.fs = packC(unpackE5(g.sAlb)); g.sAlb = g.dAlb; g.dAlb = packE5(a); GBUF(i) = g; D = vec4(S.rgb / unpackE5(g.dAlb), 1e4); L = vec4(0);
+    } else if (front) { // mostly opaque: filtered like its solid neighbours; the little that shines through goes around the filter
+        filmAddSharp(i, S.rgb); vec3 d = max(unpackE5(g.dAlb), vec3(0.01)), l = max(unpackE5(g.sAlb), vec3(0.01)); g.dAlb = packE5(d); g.sAlb = packE5(l); GBUF(i) = g; D.rgb /= unpackE5(g.dAlb); L.rgb /= unpackE5(g.sAlb);
+    } else if (replaced) {
+        P = Pp = eye + g.D * q.y; vec3 n = safeNormalize(sf(at, FS_NORMAL).xyz, N); if (valid && (mirrored || at == i && (surfFlags(s) & (SF_TRANSMITS | SF_CLEAR | SF_THROUGH)) == 0u)) n = reflect(n, N); N = n; rough = q.z; vec3 rest = valid ? D.rgb + L.rgb : vec3(0);
+        g.dAlb = packE5(a); own = maxc(rest) > 0.0 ? max(own, vec3(0.01)) : vec3(0); g.sAlb = packE5(own); D = vec4(S.rgb / unpackE5(g.dAlb), 1e4); L = maxc(own) > 0.0 ? vec4(rest / unpackE5(g.sAlb), 1e4) : vec4(0); dn = true; mat = 1.0; GBUF(i) = g;
+        if (ribs) { P = s.P; Pp = prevPlace(i, s); N = -g.D; rough = 0.3; }
+    } else if (valid) {
+        a = max(unpackE5(g.dAlb), vec3(0.01)); vec3 b = max(unpackE5(g.sAlb), vec3(0.01));
+        if (mirrors) for (int k = 0; k < 9; k++) { // the thing in the mirror, seen by this pixel or by the nearest one whose ray went there: its colour and direction show the filter where its edges are
+            const ivec2 o = ivec2(px) + ivec2[9](ivec2(0), ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1), ivec2(-1, -1), ivec2(1, -1), ivec2(-1, 1), ivec2(1, 1))[k]; if (any(lessThan(o, ivec2(0))) || any(greaterThanEqual(o, ivec2(F.width, F.height)))) continue;
+            const uint j = uint(o.y) * F.width + uint(o.x); if (sf(j, SFS_GUIDE).y <= 0.0 || SURF(RT.surf, j).inst != s.inst) continue;
+            b = max(b * min(sf(j, FS_ALBEDO).rgb, vec3(1)), vec3(0.01)); shown = reflect(safeNormalize(sf(j, FS_NORMAL).xyz, N), N); break;
+        } g.dAlb = packE5(a); g.sAlb = packE5(b); GBUF(i) = g; D.rgb /= unpackE5(g.dAlb); L.rgb = (L.rgb + S.rgb) / unpackE5(g.sAlb); if (q.x > 0.0) L.w = q.x;
+    } else { g.dAlb = packE5(vec3(1)); g.sAlb = 0u; GBUF(i) = g; D = vec4(S.rgb, 0); }
+    if (mirrors && !front && F.cam.type != CAM_ORTHO && !moved(s.inst)) {
+        float h = q.x; for (int k = 0; k < 4 && h <= 0.0; k++) { const ivec2 o = ivec2(px) + ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1))[k]; if (all(greaterThanEqual(o, ivec2(0))) && all(lessThan(o, ivec2(F.width, F.height)))) h = sf(uint(o.y) * F.width + uint(o.x), SFS_GUIDE).x; }
+        if (h > 0.0) Pp = mirrorPoint(ivec2(px), s, g.D, N, min(h, 1e4));
+    }
+    float z = xfPoint(F.worldToCam, P).z, zp; vec2 now = vec2(px) + 0.5 + F.jitter, was = prevPixel(Pp, zp); if (was.x < -1e8) was = now; if (!finite3(D.rgb)) D = vec4(0); if (!finite3(L.rgb)) L = vec4(0);
+    if (dot(shown, shown) > 0.0) N = shown;
+    D.rgb = min(D.rgb, vec3(250.0)); L.rgb = min(L.rgb, vec3(250.0));
+    if (RT.denoiser == DN_REBLUR) { D = vec4(nrdToYCoCg(D.rgb), nrdNormHitDist(D.w, z, HIT_PARAMS, 1.0)); L = vec4(nrdToYCoCg(L.rgb), nrdNormHitDist(L.w, z, HIT_PARAMS, rough)); }
+    ivec2 c = ivec2(px); imageStore(uImg[RT.imgMv], c, vec4((was - now) / vec2(F.width, F.height), -zp - z, 0)); imageStore(uImg[RT.imgNr], c, nrdPackNormalRoughness(N, rough, mat)); imageStore(uImg[RT.imgZ], c, vec4(dn ? z : -FAR_Z)); imageStore(uImg[RT.imgDiff], c, D); imageStore(uImg[RT.imgSpec], c, L);
+}

@@ -1,0 +1,36 @@
+#version 460
+// Transmittance of the media along every shadow request, before pt_shadow tests the surfaces. Homogeneous media in closed form, heterogeneous ones by
+// residual ratio tracking (Novak et al. 2014): the minimum of each bounds cell is integrated exactly, only the rest is sampled.
+#define VOL_WALK 1
+#define VOL_EVAL 1
+#include "lib/common.glsl"
+#include "lib/volume.glsl"
+#include "lib/path.glsl"
+layout(local_size_x = 64) in;
+uint gSeed; float rnd() { gSeed = gSeed * 747796405u + 2891336453u; uint w = ((gSeed >> ((gSeed >> 28) + 4u)) ^ gSeed) * 277803737u; return u01((w >> 22) ^ w); }
+bool blocked(vec3 O, vec3 D, float tmax) { // cheap test against opaque objects only, saves the tracking behind walls
+    if (!finite3(O) || !finite3(D) || !(tmax > 0.0) || !(dot(D, D) > 0.5)) return true; rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(F.tlas), gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullNoOpaqueEXT | gl_RayFlagsCullBackFacingTrianglesEXT, RAY_SHADOW, O, 0.0, D, tmax);
+    for (uint n = 0u; n < 64u && rayQueryProceedEXT(q); n++) {} return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+void main() { // p[0] shadow requests, p[3] counters, p[6] stacks, p[7] stacks at prefix light samples
+    if (QUEUE_INDEX >= U32(pc.p[3] + 4ul * CNT_SHADOW).v) return; ShadowBuf sb = ShadowBuf(pc.p[0] + SZ_SHADOW * uint64_t(QUEUE_INDEX)); ShadowReq r = sb.r; if (r.tmax < 0.0) return;
+    stLoad(((r.cat & 16u) != 0u ? pc.p[7] : pc.p[6]) + SZ_STACK * r.pixel); vec3 T = vec3(1); float t = 0.0; bool tested = false; gSeed = hash2(hash2(slotPixel(r.pixel), F.seed), hash2(slotSample(r.pixel), floatBitsToUint(r.D.x) ^ floatBitsToUint(r.O.y))); /* not the place in the queue: that is not the same twice */ walkInit(r.O, r.D, 0.0, r.tmax);
+    for (uint it = 0u; it < 256u; it++) {
+        float tn; uint e; bool enter, more = walkNext(tn, e, enter); if (!more) tn = r.tmax; if (!more && it == 0u && gN == 0u) return; tn = clamp(tn, t, r.tmax);
+        if (tn > t && gN > 0u) {
+            volSetup(r.O, r.D); vec3 cT = cA + cS; T *= exp(-cT * min(tn - t, 1e20));
+            if (hN > 0u) {
+                if (!tested) { tested = true; if (blocked(r.O, r.D, r.tmax)) { T = vec3(0); break; } } uint looks = 0u; float cellEnd = t, tx = t; vec2 b = vec2(0);
+                for (uint c = 0u; c < 4096u; c++) {
+                    if (t >= tx) { if (t >= tn) break; b = volCell(t, tn, tx); T *= exp(-b.x * (tx - t)); b.y = max(b.y - b.x, 0.0); }
+                    float s = b.y > 0.0 ? -log(1.0 - rnd()) / b.y : T_INF; if (t + s >= tx) { t = tx; continue; } t += s; if (++looks > 1024u) { T = vec3(0); break; } vec3 P = r.O + r.D * t, sT = vec3(0);
+                    gVolOne = 1u; gVolRnd = vec3(rnd(), rnd(), rnd()); for (uint k = 0u; k < hN; k++) { uint e2 = hE[k]; VolumeInst v = volRef(e2).v; VolumeCoeffs q = volEval(e2, P, v.lo + (hO[k] + hD[k] * t) / v.cells, r.D, PF_SHADOW, 1u); sT += q.sigmaA + q.sigmaS; }
+                    T *= 1.0 - (sT - b.x) / b.y; float m = maxc(abs(T)); if (m < 0.05) { if (!(m > 0.0) || rnd() > 0.2) { T = vec3(0); break; } T *= 5.0; }
+                }
+            }
+            if (maxc(abs(T)) < 1e-8) { T = vec3(0); break; }
+        }
+        t = tn; if (!more) break; if (e != NONE) stCross(e, enter);
+    }
+    sb.r.L = r.L * T; sb.r.Ldiff = r.Ldiff * T;
+}

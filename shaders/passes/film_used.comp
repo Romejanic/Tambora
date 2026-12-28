@@ -1,0 +1,11 @@
+#version 460
+// Which film slots hold anything but zero in rgb? Passes that do not are not moved. p[0] four words, one bit per slot
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "lib/common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint64_t a = F.film + 16ul * (uint64_t(px.y * F.width + px.x) * F.filmStride); uint m[4] = uint[4](0u, 0u, 0u, 0u);
+    for (uint s = 0u; s < min(F.filmStride, 128u); s++) if (V4(a + 16ul * s).v.rgb != vec3(0)) m[s >> 5] |= 1u << (s & 31u);
+    for (uint k = 0u; k < 4u; k++) if (m[k] != 0u) { m[k] = subgroupOr(m[k]); if (subgroupElect() && (m[k] & ~RwU32(pc.p[0] + 4ul * k).v) != 0u) atomicOr(RwU32(pc.p[0] + 4ul * k).v, m[k]); }
+}

@@ -1,0 +1,28 @@
+#version 460
+// VARIANT OUT -DOUT=1
+// Open Image Denoise 3 in real time (src/render/denoise_oidn3.cpp): writes the noisy picture and what it shows into one buffer, and takes the clean picture out of another.
+// p[0]: inputs, u[0..1] their size ; p[1]: result, u[2..3] its size ; p[2]: view picture, 0: the result has the size of the frame and goes on to rtBlur and the film
+#include "lib/reservoir.glsl"
+#include "lib/rt_images.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar, buffer_reference_align = 8) buffer Half4Ref { uvec2 v; };
+void half4(uint64_t at, vec4 v) { v = clamp(v, vec4(-65000.0), vec4(65000.0)); Half4Ref(at).v = uvec2(packHalf2x16(v.xy), packHalf2x16(v.zw)); }
+#ifdef OUT
+vec4 colorAt(ivec2 c) { c = clamp(c, ivec2(0), ivec2(F.width, F.height) - 1); return V4(RT.color + 16ul * uint64_t(uint(c.y) * F.width + uint(c.x))).v; }
+void main() {
+    const uvec2 px = gl_GlobalInvocationID.xy, size = uvec2(pc.u[2], pc.u[3]); if (px.x >= size.x || px.y >= size.y) return; const uint i = px.y * size.x + px.x;
+    const uvec2 q = Half4Ref(pc.p[1] + 8ul * uint64_t(i)).v; vec4 C = vec4(unpackHalf2x16(q.x), unpackHalf2x16(q.y).x, 1.0); if (!finite3(C.rgb)) C.rgb = vec3(0); C.rgb = max(C.rgb, vec3(0));
+    if ((F.flags & FR_TRANSPARENT_FILM) != 0u) { const vec2 at = (vec2(px) + 0.5) * vec2(F.width, F.height) / vec2(size) - 0.5 - F.jitter, f = fract(at); const ivec2 b = ivec2(floor(at)); C.a = mix(mix(colorAt(b).a, colorAt(b + ivec2(1, 0)).a, f.x), mix(colorAt(b + ivec2(0, 1)).a, colorAt(b + ivec2(1, 1)).a, f.x), f.y); }
+    if (pc.p[2] != 0ul) { half4(pc.p[2] + 8ul * uint64_t(i), vec4(C.rgb * F.exposure, C.a)); return; }
+    RwV4(RT.color + 16ul * uint64_t(i)).v = C; RwV4(RT.film + 16ul * (uint64_t(i) * RT.filmStride + FS_COMBINED)).v = C;
+}
+#else
+void main() {
+    const uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; const uint i = px.y * F.width + px.x; const ivec2 c = ivec2(px); const uint64_t n = uint64_t(F.width) * F.height, at = pc.p[0] + 8ul * uint64_t(i);
+    const GBuf g = GBUF(i); vec3 C = V4(RT.color + 16ul * uint64_t(i)).v.rgb, dA = unpackE5(g.dAlb), sA = unpackE5(g.sAlb), mv = imageLoad(uImg[RT.imgMv], c).xyz; vec4 N = nrdUnpackNormalRoughness(imageLoad(uImg[RT.imgNr], c)); const float z = abs(imageLoad(uImg[RT.imgZ], c).x);
+    const bool sky = z >= 0.5 * FAR_Z; if (sky) { dA = sA = vec3(0); N = vec4(0, 0, 0, 1); mv.z = 0.0; }
+    if (!finite3(C)) C = vec3(0); if (!finite3(mv)) mv = vec3(0);
+    half4(at, vec4(max(C, vec3(0)), 1)); half4(at + 8ul * n, vec4(min(dA, vec3(1)), 0)); half4(at + 16ul * n, vec4(min(sA, vec3(1)), 0)); half4(at + 24ul * n, N); half4(at + 32ul * n, vec4(mv.xy * vec2(F.width, F.height), -mv.z, 0));
+    RwF32(pc.p[0] + 40ul * n + 4ul * uint64_t(i)).v = sky ? 0.0 : z; // 0: endless
+}
+#endif

@@ -1,0 +1,17 @@
+#version 460
+// History confidence for the denoiser, run while something moves: rt_temporal asked every pixel whether last frame's light sample is still visible or still
+// blocked. Where answers changed (a shadow arrived or left) the filtered history is worth little, although the surface itself stands still.
+#include "lib/rt_history.glsl"
+#include "lib/rt_images.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; ivec2 c = ivec2(px); Surf s = SURF(RT.surf, px.y * F.width + px.x); vec2 t = vec2(0);
+    if ((surfFlags(s) & SF_VALID) != 0u) for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        ivec2 p = c + ivec2(x, y) * 3; if (any(lessThan(p, ivec2(0))) || p.x >= int(F.width) || p.y >= int(F.height)) continue; uint j = uint(p.y) * F.width + uint(p.x); Surf q = SURF(RT.surf, j);
+        if ((surfFlags(q) & SF_VALID) == 0u || dot(unpackN(q.N), unpackN(s.N)) < 0.7 || abs(dot(unpackN(s.Ng), q.P - s.P)) > 0.02 * s.t) continue; t += GBUF(j).pad;
+    }
+    float f = t.y > 0.0 ? t.x / t.y : 0.0; float old = (RT.flags & RTF_CONF) != 0u ? imageLoad(uImg[RT.imgConf], c).x : 1.0, cap = 1.0;
+    if ((RT.flags & RTF_SETTLED) == 0u) { cap = RT.confCap; if (s.inst < F.instanceCount && getMesh(getInst(s.inst).mesh).reshaped > RT.reshaped) cap = poseKnown(px.y * F.width + px.x, s.inst) ? RT.poseCap : 0.0; } // a mesh in a new pose whose points before are not known starts anew
+    imageStore(uImg[RT.imgConf], c, vec4(min(min(saturate(1.0 - 10.0 * max(f - 0.01, 0.0)), old + 0.15), cap))); // recovers slowly: the edge has passed, but the histories still hold some of it
+    // in a penumbra only a tenth of the samples flips per frame: that is already enough to start anew
+}

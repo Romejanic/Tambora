@@ -1,0 +1,89 @@
+#version 460
+// Temporal reuse: merges each pixel's fresh light and indirect samples with the reservoirs the same surface point had one frame ago (two techniques, balance
+// heuristic weighted by confidence). Light samples are re-evaluated with today's lights, so only their choice is old, never their value.
+#include "lib/vm_entry.glsl"
+#include "lib/rt_visibility.glsl"
+#include "lib/rt_history.glsl"
+#include "lib/rt_images.glsl"
+#include "lib/rt_lowres.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+bool alike(Surf s, vec3 Pp, vec3 Np, vec3 Gp, Surf t, vec3 wt) {
+    uint fa = surfFlags(s), fb = surfFlags(t); if ((fb & SF_VALID) == 0u || ((fa ^ fb) & (SF_TRANSMITS | SF_GI)) != 0u || dot(Np, unpackN(t.N)) < 0.906 || dot(Gp, unpackN(t.Ng)) < 0.8) return false;
+    vec3 d = t.P - Pp; return abs(dot(Gp, d)) < 0.01 * s.t && dot(d, d) < sqr(0.1 * s.t);
+}
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; Surf s = SURF(RT.surf, i); if ((surfFlags(s) & (SF_VALID | SF_OFF)) != SF_VALID) return;
+    Rng g = rngInit(px, F.sampleIndex, F.seed, 600u); vec3 wo = -GBUF(i).D, Pp = prevPlace(i, s), Np = prevDir(s.inst, unpackN(s.N)), Gp = prevDir(s.inst, unpackN(s.Ng)), wt; float z, width = GBUF(i).width; vec2 q = prevPixel(Pp, z) - RT.jitterPrev; int j = -1; Surf t;
+    for (uint k = 0u; k < 4u && j < 0; k++) { vec2 r = k == 0u ? q : q + (rand2(g) - 0.5) * 4.0 * float(k); ivec2 c = ivec2(floor(r)); if (any(lessThan(c, ivec2(0))) || c.x >= int(F.width) || c.y >= int(F.height)) continue; int at = litBefore(c, c.y * int(F.width) + c.x); t = SURF(RT.surfPrev, at); wt = woPrev(t); if (alike(s, Pp, Np, Gp, t, wt)) j = at; }
+    if (j < 0) return;
+    // Lin et al. 2026, section 5. Use the actual reprojected reservoir, including fallback taps.
+    vec2 cap = vec2(RT.capDI, RT.capGI);
+    if ((RT.restir & RX_DUP) != 0u) {
+        vec2 D = unpackUnorm2x16(GI(RT.giPrev, j).duplication);
+        cap = mix(cap, vec2(1.0), pow(D, vec2(0.1)));
+    }
+    bool changed = (RT.flags & RTF_CHANGED) != 0u; vec2 xi = rand2(g); float trust = (RT.flags & RTF_CONF) != 0u ? imageLoad(uImg[RT.imgConf], ivec2(px)).x : 1.0; // a reservoir that was blocked for long holds back fresh light
+    // Propose a DI merge before tracing. If a blocker changed, discard this
+    // proposal and keep the fresh reservoir (including its original confidence).
+    bool lit = (surfFlags(s) & SF_LIT) != 0u;
+    ResDI a0 = DI(RT.di, i), b0 = DI(RT.diPrev, j), proposal = a0;
+    bool merge = false, oldLight = false;
+    LightSample l;
+    float atCurrent = lit && b0.id != NONE && (changed || b0.W > 0.0) ? targetDI(s, wo, b0.id, b0.u, l) : 0.0;
+    if ((RT.flags & RTF_HIST_DI) != 0u && lit) {
+        float c = min(b0.c, cap.x * max(a0.c, 1.0)) * trust;
+        if (c > 0.0) {
+            merge = true;
+            float paa = a0.W > 0.0 ? targetDI(s, wo, a0.id, a0.u, l) : 0.0;
+            float pba = a0.W > 0.0 ? targetDI(t, wt, a0.id, a0.u, l) : 0.0;
+            float pab = b0.W > 0.0 ? atCurrent : 0.0;
+            float pbb = b0.W > 0.0 ? targetDI(t, wt, b0.id, b0.u, l) : 0.0;
+            float wa = paa > 0.0 ? a0.c * paa / (a0.c * paa + c * pba) * paa * a0.W : 0.0;
+            float wb = pab > 0.0 ? c * pbb / (a0.c * pab + c * pbb) * pab * b0.W : 0.0;
+            float w = wa + wb;
+            proposal.c = a0.c + c;
+            if (w > 0.0 && finite1(w)) {
+                oldLight = xi.x * w < wb;
+                if (oldLight) { proposal.id = b0.id; proposal.u = b0.u; }
+                proposal.p = oldLight ? pab : paa;
+                proposal.W = w / proposal.p;
+            } else proposal.W = 0.0;
+        }
+    }
+    ResGI g0 = GI(RT.giPrev, j);
+    if (g0.W > 0.0 && moved(g0.inst2)) {
+        g0.x2 = carry(g0.inst2, g0.x2);
+        g0.n2 = packN(safeNormalize(xfVec(getInst(g0.inst2).toWorld, xfVec(getInst(g0.inst2).toObject, unpackN(g0.n2))), vec3(0, 0, 1)));
+    }
+    // rt_vis already traced the fresh sample. Only trace the previous sample
+    // if selected or needed for change detection, always from today's surface.
+    bool checkLight = changed && atCurrent > 0.0;
+    bool checkGI = changed && (RT.flags & RTF_HIST_GI) != 0u && (surfFlags(s) & SF_GI) != 0u && g0.W > 0.0;
+    bool stale = false, cut = false;
+    Seg q2[2]; q2[0].kind = q2[1].kind = 0u;
+    if (oldLight || checkLight) q2[0] = segLight(s, i, b0.id, b0.u);
+    if (checkGI) q2[1] = segX2(s, i, g0.x2, unpackN(g0.n2));
+    [[dont_unroll]] for (uint k = 0u; k < (changed ? 2u : 1u); k++) {
+        vec3 V = traceSeg(q2[k], width);
+        if (k == 0u) {
+            stale = checkLight && (b0.W > 0.0) != (maxc(V) > 0.0);
+            if (checkLight) GBUF(i).pad = vec2(stale, 1);
+            if (oldLight && !stale) {
+                if (q2[k].kind >= 2u && maxc(V) > 0.0) V *= mediaLeft(q2[k].O, q2[k].D, q2[k].tm, i * 5u);
+                uint vis = packE5(V);
+                VIS(i, 0u) = vis;
+                if (vis == 0u) proposal.W = 0.0;
+            }
+        } else cut = checkGI && !(maxc(V) > 0.0);
+    }
+    if (merge && !stale) DI(RT.di, i) = proposal;
+    if ((RT.flags & RTF_HIST_GI) != 0u && (surfFlags(s) & SF_GI) != 0u) {
+        ResGI a = GI(RT.gi, i), b = GI(RT.giPrev, j), o = b; b.x2 = g0.x2; b.n2 = g0.n2; b.c = min(b.c, cap.y * max(a.c, 1.0)) * trust;
+        float pab = b.W > 0.0 && reconnectable(s, wo, b) ? targetGI(s, wo, b) : 0.0; if (cut) { b.c = 0.0; pab = 0.0; }
+        if (b.c > 0.0) {
+            float paa = a.W > 0.0 ? targetGI(s, wo, a) : 0.0, pba = a.W > 0.0 && reconnectable(t, wt, a) ? targetGI(t, wt, a) : 0.0, pbb = b.W > 0.0 ? targetGI(t, wt, o) : 0.0;
+            float wa = paa > 0.0 ? a.c * paa / (a.c * paa + b.c * pba) * paa * a.W : 0.0, wb = pab > 0.0 ? b.c * pbb / (a.c * pab + b.c * pbb) * pab * b.W : 0.0, w = wa + wb; ResGI r = a; r.c = a.c + b.c;
+            if (w > 0.0 && finite1(w)) { bool old = xi.y * w < wb; float p = old ? pab : paa; if (old) { r = b; r.c = a.c + b.c; } r.W = w / p; } else r.W = 0.0; GI(RT.gi, i) = r;
+        }
+    }
+}

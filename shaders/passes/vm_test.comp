@@ -1,0 +1,60 @@
+#version 460
+// Test bench of the material VM (tbTestVm): one program over a w x h image. Camera rays are intersected with one small mesh by brute force, so every
+// ShadeData field is real and the result can be compared pixel by pixel with Cycles.
+#include "lib/common.glsl"
+#include "lib/bsdf_record.glsl"
+vec4 vmAovRec;
+#define VM_AOV(hash, color, value) vmAovRec = vec4(color, value)
+#define VM_VOLUME_ATTR(hash, missing, sd) vec4(0.5, 0.25, 0.75, 1)
+#include "lib/vm.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+// push: p[0] output vec4[2 * w * h] (result rgb, status ; second value) ; u: width, height, kind, pc, path flags, depth, triangles
+// kind 0 surface 1 alpha 2 volume 3 displacement 4 world 5 light 6 everything the program recorded, seven values per run selected by `depth`. status: -1 no surface, 0 ok, else first unknown opcode + 1
+bool traceMesh(vec3 o, vec3 d, float tmax, out float t, out uint prim, out vec2 b) { // object space, two-sided; t in units of |d|
+    Mesh m = MeshRef(F.meshes).m; t = tmax; prim = NONE; b = vec2(0);
+    for (uint i = 0u; i < m.triCount; i++) {
+        vec3 a = triIdxPos(m, i, 0u), e1 = triIdxPos(m, i, 1u) - a, e2 = triIdxPos(m, i, 2u) - a, p = cross(d, e2); float det = dot(e1, p); if (abs(det) < 1e-20) continue; det = 1.0 / det;
+        vec3 s = o - a, q = cross(s, e1); float u = dot(s, p) * det, v = dot(d, q) * det, h = dot(e2, q) * det; if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && h > 1e-5 && h < t) { t = h; prim = i; b = vec2(u, v); }
+    }
+    return prim != NONE;
+}
+#ifndef VM_NO_RAYS
+VmHit vmTraceHook(uint kind, vec3 P, vec3 N, vec3 dir, float dist, uint samples, uint flags, const ShadeData sd) {
+    VmHit h = VmHit(false, false, dist, vec3(0), kind == VM_RAY_BEVEL ? N : vec3(0), 1.0); if (kind != VM_RAY_CAST || sd.inst == NONE) return h;
+    Instance I = InstRef(F.instances).i; float t; uint prim; vec2 b; if (!traceMesh(xfPoint(I.toObject, P), xfVec(I.toObject, dir), dist, t, prim, b)) return h;
+    Mesh m = MeshRef(F.meshes).m; h.hit = h.self = true; h.t = t; uint64_t na = m.nrm + 12ul * prim; h.N = toWorldNormal(sd, unpackN(U32(na).v) * (1.0 - b.x - b.y) + unpackN(U32(na + 4ul).v) * b.x + unpackN(U32(na + 8ul).v) * b.y); return h;
+}
+#endif
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; uint w = pc.u[0], h = pc.u[1], kind = pc.u[2]; if (px.x >= w || px.y >= h) return;
+    uint64_t at = pc.p[0] + 32ul * (px.y * w + px.x); vec2 uv = (vec2(px) + 0.5) / vec2(w, h); vec4 fr = F.cam.frustum;
+    vec3 D = normalize(xfVec(F.cam.toWorld, vec3(mix(fr.x, fr.y, uv.x), mix(fr.z, fr.w, uv.y), -1))), O = camPos();
+    ShadeData s; s.P = D * 1e6; s.N = s.Ng = s.I = -D; s.Pobj = D; s.Nobj = -D; s.dPdx = s.dPdy = vec3(0); s.bary = s.dbdx = s.dbdy = vec2(0); s.inst = s.prim = s.mesh = s.material = NONE; s.backface = false;
+    s.rayLength = 1e36; s.coneWidth = 0.0; s.pathFlags = pc.u[4]; s.depth = pc.u[5]; s.diffuseDepth = s.glossyDepth = s.transparentDepth = s.transmitDepth = 0u; s.time = 0.0; s.volumeDensity = vec3(0.5, 0.25, 900);
+    if (kind == 5u) { s.prim = 0u; s.bary = uv; s.P = s.Pobj = vec3(uv * 2.0 - 1.0, 0); s.rayLength = 2.0; }
+    else if (kind != 4u) {
+        Instance I = InstRef(F.instances).i; Mesh m = MeshRef(F.meshes).m; float t; uint prim; vec2 b;
+        if (!traceMesh(xfPoint(I.toObject, O), xfVec(I.toObject, D), 1e30, t, prim, b)) { RwV4(at).v = vec4(0, 0, 0, -1); RwV4(at + 16ul).v = vec4(0); return; }
+        vec3 wgt = vec3(1.0 - b.x - b.y, b), p0 = triIdxPos(m, prim, 0u), p1 = triIdxPos(m, prim, 1u), p2 = triIdxPos(m, prim, 2u); s.Pobj = p0 * wgt.x + p1 * wgt.y + p2 * wgt.z; s.P = xfPoint(I.toWorld, s.Pobj);
+        vec3 e1 = xfVec(I.toWorld, p1 - p0), e2 = xfVec(I.toWorld, p2 - p0); s.Ng = normalize(cross(e1, e2)); if ((I.flags & INST_NEGATIVE_SCALE) != 0u) s.Ng = -s.Ng;
+        uint64_t na = m.nrm + 12ul * prim; vec3 no = cross(p1 - p0, p2 - p0); if (((U32(m.triMat + 4ul * prim).v >> 16) & 1u) != 0u) no = unpackN(U32(na).v) * wgt.x + unpackN(U32(na + 4ul).v) * wgt.y + unpackN(U32(na + 8ul).v) * wgt.z;
+        s.Nobj = normalize(no); s.N = normalize(xfNormal(I.toObject, s.Nobj)); s.I = -D; s.backface = dot(s.Ng, D) > 0.0; if (s.backface) { s.Ng = -s.Ng; s.N = -s.N; }
+        // exact footprint: where the neighbouring pixels' rays meet the triangle's plane
+        vec3 Dx = xfVec(F.cam.toWorld, vec3(mix(fr.x, fr.y, uv.x + 1.0 / float(w)), mix(fr.z, fr.w, uv.y), -1)), Dy = xfVec(F.cam.toWorld, vec3(mix(fr.x, fr.y, uv.x), mix(fr.z, fr.w, uv.y + 1.0 / float(h)), -1)); float q = dot(s.P - O, s.Ng);
+        s.dPdx = O + Dx * (q / dot(Dx, s.Ng)) - s.P; s.dPdy = O + Dy * (q / dot(Dy, s.Ng)) - s.P;
+        float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2), det = 1.0 / (d11 * d22 - d12 * d12); vec2 v = vec2(dot(s.dPdx, e1), dot(s.dPdx, e2)); s.dbdx = vec2(d22 * v.x - d12 * v.y, d11 * v.y - d12 * v.x) * det; v = vec2(dot(s.dPdy, e1), dot(s.dPdy, e2)); s.dbdy = vec2(d22 * v.x - d12 * v.y, d11 * v.y - d12 * v.x) * det;
+        s.bary = b; s.inst = s.mesh = 0u; s.prim = prim; s.material = 0u; s.rayLength = t; s.coneWidth = length(s.dPdy);
+    }
+    vmAovRec = vec4(0); Bsdf bs; bsdfInit(bs, s.Ng, !s.backface); vmSurface(pc.u[3], s, bs); // one copy of the interpreter; every entry point only differs in what it reads afterwards
+    vec3 r = vmEmis; vec4 r2 = vec4(vmTransp, vmHold);
+    if (kind == 1u) r = saturate3(vmTransp); else if (kind == 3u) r = vmOut; else if (kind == 2u) { r = vmVol.sigmaA; r2 = vec4(vmVol.sigmaS, vmVol.p0); }
+    else if (kind == 6u) { // order: REC in tests/test_vm_blender.py
+        Principled p = bs.last.p; vec3 w = bs.last.weight, S = vmVol.sigmaS, A = vmVol.sigmaA; vec4 x = bs.last.x;
+        #define V(a) a.x, a.y, a.z
+        float q[98] = float[98](float(bs.count), float(bs.last.type), V(w), x.x, x.y, x.z, x.w, float(p.mode), V(p.baseColor), p.metallic, p.roughness, p.ior, p.alpha, p.diffuseRoughness, p.sssWeight, V(p.sssRadius), p.sssScale, p.sssIor, p.sssAniso, p.specLevel,
+            V(p.specTint), p.anisotropic, p.anisoRotation, p.transmission, p.dispScale, p.dispAbbe, p.coatWeight, p.coatRoughness, p.coatIor, V(p.coatTint), p.sheenWeight, p.sheenRoughness, V(p.sheenTint), V(p.emissionColor), p.emissionStrength, p.filmNm, p.filmIor, V(p.N), V(p.coatN), V(p.T),
+            V(vmEmis), V(vmTransp), vmHold, V(bs.sssWeight), V(bs.sssRadius), bs.sssIor, bs.sssAniso, float(bs.sssMethod), V(bs.sssN), V(A), V(S), float(vmVol.phase), vmVol.p0, vmVol.p1, V(vmAovRec), vmAovRec.w, V(s.N), 0.0, 0.0, 0.0);
+        uint g = 7u * min(pc.u[5], 13u); r = vec3(q[g], q[g + 1u], q[g + 2u]); r2 = vec4(q[g + 3u], q[g + 4u], q[g + 5u], q[g + 6u]);
+    }
+    RwV4(at).v = vec4(r, float(vmBad)); RwV4(at + 16ul).v = r2;
+}

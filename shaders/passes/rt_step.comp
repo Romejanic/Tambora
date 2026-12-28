@@ -1,0 +1,8 @@
+#version 460
+// Between two bounces: rt_args.comp for the shadow queue and the next path queue at once. The shadow count moves from u[2] to u[3] (its
+// arguments stay in slot u[2]), so shadow rays may still run while the next bounce is traced. u[0] -> u[1]: the path queue
+#include "lib/path.glsl"
+layout(local_size_x = 1) in;
+uint take(uint from, uint to) { RwU32 a = RwU32(pc.p[3] + 4ul * from); const uint n = a.v; a.v = 0u; RwU32(pc.p[3] + 4ul * to).v = n; return n; }
+void args(uint slot, uint n) { const uint g = (n + 63u) / 64u; const uint64_t d = pc.p[3] + 64ul + 12ul * slot; RwU32(d).v = min(g, 1024u); RwU32(d + 4ul).v = g == 0u ? 0u : (g + 1023u) / 1024u; RwU32(d + 8ul).v = 1u; }
+void main() { uint n = take(pc.u[0], pc.u[1]); args(pc.u[1], n); if (pc.u[1] == CNT_CUR) args(CNT_WIDE, wideThreads(n)); args(pc.u[2], take(pc.u[2], pc.u[3])); }

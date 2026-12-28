@@ -1,0 +1,31 @@
+#version 460
+// Direct light: resampled importance sampling over K light candidates with the target function of reservoir.glsl. No visibility, no material program.
+// With light lists (RTF_LISTS, lib/rt_tiles.glsl) half the candidates come from the list of the pixel's tile; each is weighted by both densities.
+#include "lib/rt_tiles.glsl"
+#include "lib/rt_history.glsl"
+#include "lib/rt_lowres.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+// The list this pixel draws from: its tile in the last frame (reprojected), one of the four nearest at random by bilinear weights so that tile borders do not show
+TilePick choose(uvec2 px, Surf s, uint i, uint K) {
+    TilePick t; t.tile = TL_NONE; t.kg = K; t.kt = 0u;
+    if ((RT.flags & RTF_LISTS_NEW) == 0u && K >= 2u) {
+        Rng g = rngInit(px, F.sampleIndex, F.seed, 170u); vec2 q = vec2(px) + 0.5; bool lost = false;
+        if ((RT.flags & RTF_REALTIME) != 0u) { float z; vec2 p = prevPixel(prevPlace(i, s), z) - RT.jitterPrev; lost = p.x < 0.0 || p.y < 0.0 || p.x >= float(F.width) || p.y >= float(F.height); if (!lost) q = p; }
+        uvec2 n = (uvec2(F.width, F.height) + 7u) / 8u; vec2 c = q / 8.0 - 0.5, f = fract(c), r = rand2(g); ivec2 a = ivec2(floor(c)) + ivec2(r.x < f.x, r.y < f.y); uvec2 b = uvec2(clamp(a, ivec2(0), ivec2(n) - 1));
+        uint tile = b.y * RT.tilesX + b.x; if (tlCount(tile) > 0u) { t.tile = tile; t.kg = clamp(lost ? K / 2u : (K * RT.tileGlobal + 32u) / 64u, 1u, K - 1u); t.kt = K - t.kg; } // off screen last frame: the nearest list, but more from all lights (MegaLights does the same)
+    }
+    RwU32(RT.tileOf + 4ul * uint64_t(i)).v = t.tile | t.kg << 24; return t;
+}
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; Surf s = SURF(RT.surf, i); ResDI r = ResDI(NONE, vec2(0), 0.0, 0.0, 0.0);
+    if ((surfFlags(s) & (SF_LIT | SF_OFF)) == SF_LIT && F.aliasCount > 0u) {
+        Rng g = rngInit(px, litIndex(), F.seed, 160u); uint K = F.lightCandidates; float sum = 0.0, xi = rand1(g); vec2 cp = vec2(rand1(g), rand1(g)), u0 = rand2(g); vec3 wo = -GBUF(i).D; r.c = 1.0;
+        TilePick t; t.tile = TL_NONE; t.kg = K; t.kt = 0u; if ((RT.flags & RTF_LISTS) != 0u) t = choose(px, s, i, K);
+        for (uint k = 0u; k < K; k++) {
+            float cnt, v; uint id = tileCandidate(t, k, cp, cnt, v); if (id == NONE) continue; vec2 u = fract(u0 + float(k) * vec2(0.7548776662466927, 0.5698402909980532));
+            LightSample l; float p = targetDI(s, wo, id, u, l) * v, w = p / cnt; if (!(w > 0.0) || !finite1(w)) continue; sum += w; float q = w / sum; if (xi < q) { xi /= q; r.id = id; r.u = u; r.p = p; } else xi = (xi - q) / (1.0 - q); xi = min(xi, 0.99999994);
+        }
+        r.W = r.p > 0.0 ? sum / r.p : 0.0;
+    } else if ((RT.flags & RTF_LISTS) != 0u) RwU32(RT.tileOf + 4ul * uint64_t(i)).v = TL_NONE | F.lightCandidates << 24;
+    DI(RT.di, i) = r;
+}

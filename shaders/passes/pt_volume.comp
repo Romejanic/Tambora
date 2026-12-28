@@ -1,0 +1,181 @@
+#version 460
+// VARIANT SPLIT -DSPLIT=1
+// Media along one path segment, between pt_trace and pt_shade: absorption, emission, scattering, in-scattered light.
+// Homogeneous stretches are integrated in closed form; heterogeneous ones by weighted delta tracking over the bounds grids (a bound that is
+// too low costs noise and a slight excess, as paths of negative weight end: 0.2 % with bounds a fifth too low). In-scattered light is sampled in two disjoint parts:
+//   prefix  the homogeneous stretches before the first heterogeneous one: always one light sample per segment, its position drawn from a mixture of
+//           equiangular (Kulla & Fajardo 2012) and transmittance sampling, independent of whether the path itself scatters;
+//   rest    one light sample at the scattering event.
+// SPLIT (camera rays of tiers 1 and 2): the surface behind the media is always kept, weighted by their transmittance (RT.medT), and one scattering event is
+// drawn beside it, so that thin smoke takes no samples from the surface and dense smoke gets one in every frame. The scattered ray goes to p[8].
+// Both share the multiple importance sampling weight with the rays that the phase function sends (added in pt_shade).
+#define VOL_WALK 1
+#define VOL_EVAL 1
+#include "lib/common.glsl"
+#include "lib/volume.glsl"
+#include "lib/phase.glsl"
+#include "lib/lights.glsl"
+#include "lib/equiangular.glsl"
+#include "lib/path.glsl"
+#ifdef SPLIT
+#include "lib/reservoir.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+#else
+layout(local_size_x = 64) in;
+#endif
+// p[0] hits, p[1] paths, p[2] queue in, p[3] counters, p[4] queue out, p[5] shadow requests, p[6] media stacks, p[7] stacks at prefix light samples ; u[1]: 1 = only camera rays meet media
+const uint MAX_LOOKUPS = 1024u, MAX_CELLS = 4096u, MAX_INTERVALS = 256u, MIX = 8u;
+const uint GLOW_CAMERA = 4u, GLOW_LATER = 2u; // lookups per crossing of media that only glow (VOL_GLOW): of camera rays, of all others ; u[3] 1: off
+uint gSeed; float rnd() { gSeed = gSeed * 747796405u + 2891336453u; uint w = ((gSeed >> ((gSeed >> 28) + 4u)) ^ gSeed) * 277803737u; return u01((w >> 22) ^ w); } // PCG: loops of unknown length
+vec3 heS[MAX_HET]; uint hePh[MAX_HET]; vec2 hePar[MAX_HET];
+vec3 mS[MIX]; uint mPh[MIX]; vec2 mPar[MIX]; uint mN; float mSum; // phase functions at one point, weighted by their scattering coefficients
+void mixAdd(vec3 s, uint ph, vec2 par) { if (avg3v(s) <= 0.0 || mN == MIX) return; mS[mN] = s; mPh[mN] = ph; mPar[mN] = par; mN++; mSum += avg3v(s); }
+void mixBuild(bool het) {
+    mN = 0u; mSum = 0.0; for (uint i = 0u; i < gN; i++) { VolumeInst v = volRef(stGet(i)).v; if ((v.flags & VOL_HETERO) == 0u) mixAdd(v.sigmaS, v.phase, vec2(v.p0, v.p1)); }
+    if (het) for (uint k = 0u; k < hN; k++) mixAdd(heS[k], hePh[k], hePar[k]);
+}
+vec3 mixEval(float c, out float pdf) { vec3 f = vec3(0); pdf = 0.0; for (uint i = 0u; i < mN; i++) { float v = phaseEval(mPh[i], mPar[i], c); f += mS[i] * v; pdf += avg3v(mS[i]) * v; } pdf /= max(mSum, 1e-30); return f; }
+
+bool gPiv; vec3 gPc; float gPd, gPdelta, gPa, gPb; // pivot of the equiangular technique: closest approach, distance, range on the ray
+void choosePivot(vec3 O, vec3 D, float a, float b, float sigma, inout Rng g) { // one light in proportion to what it would add along the ray without extinction
+    gPiv = false; uint K = min(F.lightCandidates, 8u); float sum = 0.0, xi = rand1(g), len = sigma * (b - a) > 1e-4 ? em1(sigma * (b - a)) / sigma : b - a; vec2 cp = rand2(g);
+    for (uint k = 0u; k < K; k++) {
+        float pp, I, r, w; uint id = aliasPick(F.lightAlias, F.aliasCount, (float(k) + cp.x) / float(K), fract(cp.y + 0.61803398875 * float(k)), pp); if (!(pp > 0.0)) continue; vec3 c; float lo = a, hi = b; bool local = true;
+        if (id == envId()) { I = lum(F.envAverage) * 4.0 * PI; local = false; }
+        else if (id >= F.lightCount) { EmTri t = getEmTri(id - F.lightCount); vec3 q0, q1, q2; emitterVertices(id - F.lightCount, t, q0, q1, q2); c = (q0 + q1 + q2) / 3.0; float A = 0.5 * length(cross(q1 - q0, q2 - q0)); I = lum(t.Le) * A * 0.5; r = sqrt(A) * 0.5; }
+        else { Light l = getLight(id); c = l.pos; r = max(l.sizeX, l.sizeY); I = lum(l.radiance) * l.area; if (l.type == LIGHT_SUN) local = false; else if (l.type <= LIGHT_SPOT) I *= 0.25; else I *= 0.5; if (l.type == LIGHT_SPOT) spotRange(l, O, D, lo, hi); }
+        float dl = 0.0, dd = 0.0; if (local) { dl = dot(c - O, D); dd = max(length(c - O - D * dl), max(r * 0.5, 1e-5 * max(1.0, abs(dl)))); w = I * (atan((hi - dl) / dd) - atan((lo - dl) / dd)) / dd; } else w = I * len;
+        w /= pp; if (!(w > 0.0) || !finite1(w)) continue; sum += w; float q = w / sum; if (xi < q) { xi /= q; gPiv = local; gPd = dd; gPdelta = dl; gPa = lo; gPb = hi; } else xi = (xi - q) / (1.0 - q); xi = min(xi, 0.99999994);
+    }
+}
+// One light sample at P (resampled from K candidates as in pt_shade); W: path weight without the scattering coefficient
+void lightAt(vec3 P, vec3 D, vec3 W, uint bounces, uint cat, uint px, float width, uint snap, inout Rng g) {
+    uint K = bounces == 0u ? F.lightCandidates : F.lightCandidatesLater; /* as lightK of pt_shade: the next hit weights its emission against this count */ float sum = 0.0, xi = rand1(g), tS = 0.0; vec2 cp = rand2(g), u0 = rand2(g); vec3 fS = vec3(0); LightSample best; uint bid = NONE;
+    for (uint k = 0u; k < K; k++) {
+        float pp, pb; uint id = aliasPick(F.lightAlias, F.aliasCount, (float(k) + cp.x) / float(K), fract(cp.y + 0.61803398875 * float(k)), pp); LightSample l = evalLight(id, fract(u0 + float(k) * vec2(0.7548776662466927, 0.5698402909980532)), P); if (!l.valid || bounces > l.maxBounces) continue;
+        vec3 f = mixEval(dot(D, l.wi), pb) * l.Le * l.factors.w; float q = pp * l.pdf * float(K); f *= l.delta || (l.flags & LIGHT_MIS) == 0u ? 1.0 : q / (q + pb);
+        float t = lum(f * W) * l.aim, w = t / q; if (!(w > 0.0) || !finite1(w)) continue; sum += w; float r = w / sum; if (xi < r) { xi /= r; best = l; bid = id; fS = f; tS = t; } else xi = (xi - r) / (1.0 - r); xi = min(xi, 0.99999994);
+    }
+    if (bid == NONE) return; ShadowReq r; r.O = P; r.D = best.wi; float d = best.dist < 1e29 ? best.dist * (1.0 - 1e-4) : 1e30; r.tmax = (best.flags & LIGHT_CAST_SHADOW) == 0u ? -d : d; r.pixel = px; r.L = fS * W * (sum / tS); r.Ldiff = vec3(0); r.light = bid | (best.program ? 0x80000000u : 0u); r.uv = best.uv; r.cat = (cat == CAT_NONE ? CAT_VOLUME : cat | (bounces > 0u ? 8u : 0u)) | snap; r.width = width; r.spread = 0.0;
+    if (finite3(r.L)) { uint n = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_SHADOW).v, 1u); ShadowBuf(pc.p[5] + SZ_SHADOW * n).r = r; }
+}
+
+void main() {
+#ifdef SPLIT
+    uvec2 q0 = gl_GlobalInvocationID.xy; if (q0.x >= F.width || q0.y >= F.height) return; uint px = q0.y * F.width + q0.x; RwV4 left = RwV4(RT.medT + 16ul * uint64_t(px)); left.v = vec4(1); vec3 evS[MAX_HET]; uint evPh[MAX_HET], evN = 0u; vec2 evPar[MAX_HET]; float evSum = 0.0;
+#else
+    if (QUEUE_INDEX >= U32(pc.p[3] + 4ul * CNT_CUR).v) return; uint px = U32(pc.p[2] + 4ul * QUEUE_INDEX).v;
+#endif
+    PathBuf pb = PathBuf(pc.p[1] + SZ_PATH * px); Path p = pb.p; HitBuf hb = HitBuf(pc.p[0] + SZ_HIT * px); HitRec h = hb.h;
+    if (maxc(p.T) <= 0.0 || (pc.u[1] != 0u && (p.flags & PF_CAMERA) == 0u) || (p.flags & PS_SSS_EXIT) != 0u || !finite3(p.O) || !finite3(p.D)) return; uint64_t stk = pc.p[6] + SZ_STACK * px, snp = pc.p[7] + SZ_STACK * px; stLoad(stk);
+#ifdef SPLIT
+    if (F.catcherSlot != NONE && h.inst < F.instanceCount && (getInst(h.inst).flags & INST_SHADOW_CATCHER) != 0u) return; // these pixels go to the path tracer whole (rt_gbuf)
+#endif
+    float tA = p.tmin, tB = h.inst == NONE ? T_INF : h.t; walkInit(p.O, p.D, tA, h.inst == NONE ? T_INF : tB - 2.0 * volEps(p.O + p.D * tB) - tB * 1e-6);
+    uint bounces = p.depths & 63u, cat = (p.flags >> CAT_SHIFT) & 7u, vb = p.flags >> 26; bool last = (p.flags & PS_LAST) != 0u || pc.u[2] != 0u, camera = (p.flags & PF_CAMERA) != 0u, nee = !last && F.aliasCount > 0u;
+    Rng g = rngInit(uvec2(px % F.width, px / F.width), F.sampleIndex, F.seed, 0x10000u + 1024u * bounces + 65536u * (p.depths >> 24)); gSeed = hash2(hash2(slotPixel(px), F.seed), hash2(slotSample(px), p.depths ^ 0x5bd1e995u));
+    vec3 T = p.T, Td = p.T, L = vec3(0), evW = vec3(0), rT = vec3(0); float t = tA, evT = 0.0, rt = 0.0, Ae = 0.0, Ad = 0.0, rge = 0.0, rgd = 0.0; bool scattered = false, evHet = false, evNee = false, prefix = true, haveR = false, pivoted = false, equi = false; gPiv = false; float xr = rand1(g);
+    uint vg = NONE; for (uint it = 0u; it < MAX_INTERVALS; it++) { // vg: the first medium, its light group gets the emission of the segment
+        float tn; uint e; bool enter, more = walkNext(tn, e, enter); if (!more) tn = tB; tn = clamp(tn, t, tB);
+        if (!more && it == 0u && gN == 0u) return; // the common case: no medium here
+        if (tn > t && gN > 0u) {
+            if (vg == NONE) vg = stGet(0u); volSetup(p.O, p.D); vec3 cT = cA + cS; float d = tn - t;
+            if (hN == 0u) { // ---- homogeneous: closed form ----
+                vec3 I1 = em1Over(cT, d), Is = h.inst == NONE && F.worldVolume == NONE ? min(I1, vec3(4.0 * F.sceneRadius)) : I1, Tr = exp(-cT * min(d, 1e20));
+                if (prefix && nee && maxc(cS) > 0.0) {
+                    if (!pivoted) { pivoted = true; choosePivot(p.O, p.D, t, min(tB, 1e9), avg3v(cT), g); equi = gPiv && rand1(g) < 0.5; }
+                    vec3 wd = Td * cS * I1; float Id = avg3v(wd), th0 = 0.0, th1 = 0.0; if (gPiv) { float a = clamp(gPa, t, tn), b = clamp(gPb, t, tn); if (b > a) { th0 = atan((a - gPdelta) / gPd); th1 = atan((b - gPdelta) / gPd); } } float Ie = th1 - th0, w = equi ? Ie : Id; Ad += Id; Ae += Ie; float A = equi ? Ae : Ad, q = w / max(A, 1e-30);
+                    if (w > 0.0 && xr < q) {
+                        xr = min(xr / q, 0.99999994); vec2 u = rand2(g); float s;
+                        if (equi) s = gPdelta + gPd * tan(mix(th0, th1, u.x)) - t; else { float c = u.y * (wd.x + wd.y + wd.z); int ch = c < wd.x ? 0 : c < wd.x + wd.y ? 1 : 2; float k = cT[ch] * d; s = k < 1e-4 ? u.x * d : -log(1.0 - u.x * em1(k)) / cT[ch]; }
+                        s = clamp(s, 0.0, d); rt = t + s; rT = Td * exp(-cT * s); rgd = avg3v(rT * cS); rge = gPiv && rt >= gPa && rt <= gPb ? gPd / (gPd * gPd + sqr(rt - gPdelta)) : 0.0; haveR = true; stStore(snp);
+                    } else if (q < 1.0) xr = min((xr - q) / (1.0 - q), 0.99999994);
+                }
+#ifdef SPLIT
+                L += T * cE * Is; vec3 wc = T * cS * I1; float wev = wc.x + wc.y + wc.z; evSum += wev;
+                if (wev > 0.0 && rnd() * evSum < wev) {
+                    float xi = rnd() * wev; int ch = xi < wc.x ? 0 : xi < wc.x + wc.y ? 1 : 2; float u = rnd(), k = cT[ch] * d, s = k < 1e-4 ? u * d : -log(1.0 - u * em1(k)) / cT[ch]; s = clamp(s, 0.0, d);
+                    vec3 e1 = exp(-cT * s); evW = T * e1 / max(dot(T * cS, e1), 1e-30); evT = t + s; scattered = true; evNee = !prefix; evHet = false; stStore(stk);
+                }
+                T *= Tr; Td *= Tr;
+#else
+                if (!scattered) {
+                    L += T * cE * Is; /* a ray that slipped through an edge of the boundary must not glow for a hundred million metres */ vec3 wc = T / max(T.x + T.y + T.z, 1e-30), sc = last ? vec3(0) : wc * cS * I1; float Ps = min(sc.x + sc.y + sc.z, 1.0), xi = rand1(g);
+                    if (Ps > 0.0 && xi < Ps) {
+                        int ch = xi < sc.x ? 0 : xi < sc.x + sc.y ? 1 : 2; if (sc[ch] <= 0.0) ch = sc.x >= sc.y && sc.x >= sc.z ? 0 : sc.y >= sc.z ? 1 : 2; float u = rand1(g), k = cT[ch] * d, s = k < 1e-4 ? u * d : -log(1.0 - u * em1(k)) / cT[ch]; s = clamp(s, 0.0, d);
+                        vec3 e1 = exp(-cT * s); evW = T * e1 / max(dot(wc * cS, e1), 1e-30); evT = t + s; scattered = true; evNee = !prefix; stStore(stk);
+                    } else T *= Tr / max(1.0 - Ps, 1e-30);
+                }
+                Td *= Tr; if (scattered && (!prefix || !nee)) break;
+#endif
+            } else { // ---- heterogeneous: weighted delta tracking ----
+                prefix = false;
+#ifndef SPLIT
+                if (scattered) break;
+#endif
+                uint looks = 0u; float muH = maxc(cT), tg = t; const uint GL = camera ? GLOW_CAMERA : GLOW_LATER; bool glow = muH <= 0.0 && pc.u[3] == 0u && d < 4.0 * F.sceneRadius; for (uint k = 0u; k < hN; k++) glow = glow && (volRef(hE[k]).v.flags & VOL_GLOW) != 0u;
+                for (uint c = 0u; c < MAX_CELLS; c++) {
+                    float mu; if (glow) { if (looks == GL) break; t = tg + d * (float(looks) + rnd()) / float(GL); mu = float(GL) / d; } // nothing dims the ray: a few spread lookups instead of collisions, which would have to be asked for (vol_bounds)
+                    else { float tx; mu = muH + volCell(t, tn, tx).y; if (!(mu > 0.0)) { t = tx; if (t >= tn) break; continue; }
+                    float s = -log(1.0 - rnd()) / mu; if (t + s >= tx) { t = tx; if (t >= tn) break; continue; } t += s; }
+                    if (++looks > MAX_LOOKUPS) { T = vec3(0); break; } vec3 P = p.O + p.D * t, sA = cA, sS = cS, sE = cE;
+                    gVolOne = 1u; gVolRnd = vec3(rnd(), rnd(), rnd()); for (uint k = 0u; k < hN; k++) { uint e2 = hE[k]; VolumeInst v = volRef(e2).v; VolumeCoeffs q = volEval(e2, P, v.lo + (hO[k] + hD[k] * t) / v.cells, p.D, p.flags & 255u, bounces); sA += q.sigmaA; sS += q.sigmaS; sE += q.emission; heS[k] = q.sigmaS; hePh[k] = q.phase; hePar[k] = vec2(q.p0, q.p1); }
+#ifdef SPLIT
+                    L += T * sE / mu; float wev = (T.x * sS.x + T.y * sS.y + T.z * sS.z) / mu; evSum += max(wev, 0.0);
+                    if (wev > 0.0 && rnd() * evSum < wev) { evW = T / (mu * wev); evT = t; scattered = evHet = evNee = true; stStore(stk); evN = hN; for (uint k = 0u; k < hN; k++) { evS[k] = heS[k]; evPh[k] = hePh[k]; evPar[k] = hePar[k]; } }
+                    T *= (vec3(mu) - sA - sS) / mu; float m = maxc(abs(T)); if (m < 0.01 * maxc(p.T)) { if (!(m > 0.0) || rnd() > 0.1) { T = vec3(0); break; } T *= 10.0; }
+                }
+                if (maxc(abs(T)) <= 0.0) break;
+#else
+                    L += T * sE / mu; vec3 sn = vec3(mu) - sA - sS, wc = T / max(abs(T.x) + abs(T.y) + abs(T.z), 1e-30); float a = last ? 0.0 : dot(wc, sS), b = dot(abs(wc), abs(sn)), ps = a > 0.0 ? a / (a + b) : 0.0;
+                    if (ps > 0.0 && rnd() < ps) { evW = T / (mu * ps); evT = t; scattered = evHet = evNee = true; stStore(stk); break; }
+                    T *= sn / (mu * max(1.0 - ps, 1e-30)); float m = maxc(abs(T)); if (m < 0.01 * maxc(p.T)) { if (!(m > 0.0) || rnd() > 0.1) { T = vec3(0); break; } T *= 10.0; }
+                }
+                if (scattered || maxc(abs(T)) <= 0.0) break;
+#endif
+            }
+        }
+        t = tn; if (!more) break; if (e != NONE) stCross(e, enter);
+        if (maxc(T) <= 0.0 && (scattered || !prefix || maxc(Td) <= 1e-12)) break;
+    }
+#ifdef SPLIT
+    if (!finite3(T)) T = vec3(0); evW *= evSum; left.v = vec4(T / max(p.T, vec3(1e-30)), avg3v(T) / max(avg3v(p.T), 1e-30)); pb.p.T = T; hN = evN; heS = evS; hePh = evPh; hePar = evPar; // surface and event go separate ways from here
+#else
+    if (!scattered) { if (h.inst == NONE) { stClear(); if (F.worldVolume != NONE) { stSet(0u, F.worldVolume); gN = 1u; } } stStore(stk); }
+#endif
+    if (maxc(L) > 0.0) { vec3 E = clampContribution(L, bounces > 1u); filmBeauty(px, filmRoute(p.flags), vec4(E, 0)); if (((p.flags >> CAT_SHIFT) & 7u) == CAT_GLOSSY && filmRoute(p.flags) == 0u) filmShine(px, E); if (F.lightGroupCount > 0u && vg != NONE && filmRoute(p.flags) == 0u) { uint vi = volRef(vg).v.inst; filmGroup(px, vi == NONE ? F.worldLightGroup : getInst(vi).lightGroup, E); } if (F.filmPasses != 0u && filmRoute(p.flags) == 0u) filmAdd(px, cat == CAT_NONE ? FS_EMIT : cat == CAT_DIFFUSE ? (bounces > 1u ? FS_DIFF_IND : FS_DIFF_DIR) : cat == CAT_GLOSSY ? (bounces > 1u ? FS_GLOSS_IND : FS_GLOSS_DIR) : cat == CAT_TRANS ? (bounces > 1u ? FS_TRANS_IND : FS_TRANS_DIR) : bounces > 1u ? FS_VOL_IND : FS_VOL_DIR, vec4(E, 0)); }
+    if (camera) filmBeauty(px, filmRoute(p.flags), vec4(0, 0, 0, lum(p.T) -
+#ifdef SPLIT
+        lum(T)));
+#else
+        (scattered ? 0.0 : lum(T))));
+#endif
+
+    // ---- in-scattered light ----
+    for (uint j = 0u; j < 2u; j++) {
+        bool pre = j == 0u; if (pre ? !haveR : !scattered) continue; stLoad(pre ? snp : stk); mixBuild(!pre && evHet); if (!pre && !evNee || !nee || mN == 0u) continue; // the event comes second: its mixture is used again below
+        vec3 W = evW; float at = evT; if (pre) { float ce = gPiv ? 0.5 : 0.0, pd = ce * (Ae > 0.0 ? rge / Ae : 0.0) + (1.0 - ce) * (Ad > 0.0 ? rgd / Ad : 0.0); if (!(pd > 0.0)) continue; W = rT / pd; at = rt; }
+        lightAt(p.O + p.D * at, p.D, W, bounces, cat, px, p.width + p.spread * at, (pre ? 16u : 0u) | filmRoute(p.flags) << 14 | ((F.flags & FR_GLASS_TINTED) != 0u ? 0xffff0000u : 0u), g); // the request's upper half: glass only filters
+    }
+#ifdef SPLIT
+    if (!scattered) return; float share = 1.0 - clamp(left.v.w, 0.0, 1.0);
+#else
+    if (!scattered) { p.T = T; if (!finite3(T)) p.T = vec3(0); pb.p.T = p.T; return; } const float share = 1.0;
+#endif
+    // ---- scattering event: the phase function sends the next ray ----
+#ifndef SPLIT
+    hb.h.inst = HIT_SCATTERED; pb.p.T = vec3(0);
+#endif
+    if (mN == 0u) return; vec3 u = rand3(g); float pick = u.x * mSum, pdf; uint i = 0u; for (; i + 1u < mN; i++) { float w = avg3v(mS[i]); if (pick < w) break; pick -= w; }
+    float uc = clamp(pick / max(avg3v(mS[i]), 1e-30), 0.0, 0.99999994), c = phaseSample(mPh[i], mPar[i], uc); vec3 wi = phaseDir(p.D, c, u.y), f = mixEval(dot(p.D, wi), pdf); if (!(pdf > 0.0)) return;
+    if ((p.flags & PS_AUX_DONE) == 0u) { vec3 a = vec3(0); for (uint k = 0u; k < mN; k++) a += mS[k]; filmAdd(px, FS_ALBEDO, vec4(min(a / max(maxc(a), 1e-30) * p.T, vec3(1)) * share, 0)); p.flags |= PS_AUX_DONE; }
+    p.T = evW * f / pdf; p.width += p.spread * evT; p.spread = max(p.spread, 0.25); p.O += p.D * evT; p.D = wi; p.pdf = pdf; p.tmin = 0.0; p.minPdf = min(p.minPdf, pdf); p.depths += 1u; vb = min(vb + 1u, 63u);
+    bool end = bounces + 1u > F.maxBounces || vb > F.volumeBounces; p.flags = (p.flags & ~(255u | PS_SINGULAR_ONLY | (63u << 26) | (cat == CAT_NONE ? 7u << CAT_SHIFT : 0u))) | PF_VOLUME | (cat == CAT_NONE ? CAT_VOLUME << CAT_SHIFT : 0u) | (end ? PS_LAST : 0u) | (vb << 26) | ((F.flags & FR_GLASS_TINTED) != 0u ? PS_GLASS_STRAIGHT : 0u); // glass filters what a medium scattered, as after a diffuse surface
+    if (bounces >= F.rrStart) { float q = clamp(sqrt(maxc(p.T)), 0.05, 1.0); if (u.z >= q) return; p.T /= q; } if (!finite3(p.T) || maxc(p.T) <= 0.0) return;
+#ifdef SPLIT
+    PathBuf(pc.p[8] + SZ_PATH * px).p = p;
+#else
+    pb.p = p;
+#endif
+    uint n = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_NEXT).v, 1u); RwU32(pc.p[4] + 4ul * n).v = px;
+}

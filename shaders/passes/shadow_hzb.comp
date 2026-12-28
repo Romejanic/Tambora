@@ -1,0 +1,19 @@
+#version 460
+// VARIANT REDUCE -DREDUCE=1
+// Tier 0 shadow occluders: per shadow view the smallest stored depth (depths are reversed: the farthest surface) of each block of 4 x 4 texels,
+// then of 2 x 2 such blocks, up to one value per view. shadow_cull.comp drops what lies wholly behind it.
+// p[0] levels, u[2] words per view, view z ; u[1] texels per view side ; u[3] views per atlas row ; u[4] first word of this level ; u[5] its cells per side ;
+// REDUCE: u[6] first word of the level below, u[7] its cells per side
+#include "lib/common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer HzbRef { float v; };
+void main() {
+    uvec2 c = gl_GlobalInvocationID.xy; uint t = gl_GlobalInvocationID.z, n = pc.u[5]; if (any(greaterThanEqual(c, uvec2(n)))) return; uint64_t base = pc.p[0] + 4ul * (uint64_t(t) * pc.u[2]); float m = 3.4e38;
+#ifdef REDUCE
+    uint nb = pc.u[7]; for (uint k = 0u; k < 4u; k++) { uvec2 q = c * 2u + uvec2(k & 1u, k >> 1u); if (all(lessThan(q, uvec2(nb)))) m = min(m, HzbRef(base + 4ul * (pc.u[6] + q.y * nb + q.x)).v); }
+#else
+    uint res = pc.u[1]; uvec2 o = uvec2(t % pc.u[3], t / pc.u[3]) * res;
+    for (uint k = 0u; k < 16u; k++) { uvec2 q = c * 4u + uvec2(k & 3u, k >> 2u); if (all(lessThan(q, uvec2(res)))) m = min(m, texelFetch(sampler2D(uTex[F.shadowAtlas], uSmp[1]), ivec2(o + q), 0).r); }
+#endif
+    HzbRef(base + 4ul * (pc.u[4] + c.y * n + c.x)).v = m;
+}

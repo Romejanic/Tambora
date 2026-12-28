@@ -1,0 +1,42 @@
+#version 460
+// Puts the picture together again: filtered light times albedo, plus what never goes through the filter (emission, background, light seen in mirrors).
+#include "lib/reservoir.glsl"
+#include "lib/rt_images.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+struct Held { vec3 D, L, sharp; }; // filtered light over albedo, and what never went through the filter
+Held lightAt(uint i, ivec2 c) {
+    bool in_ = RT.denoiser == DN_NONE || RT.denoiser == DN_OIDN3 || abs(imageLoad(uImg[RT.imgZ], c).x) >= 0.5 * FAR_Z; Held r;
+    r.D = imageLoad(uImg[in_ ? RT.imgDiff : RT.imgODiff], c).rgb; r.L = imageLoad(uImg[in_ ? RT.imgSpec : RT.imgOSpec], c).rgb; if (RT.denoiser == DN_REBLUR) { r.D = nrdFromYCoCg(r.D); r.L = nrdFromYCoCg(r.L); }
+    r.sharp = V4(RT.sfilm + 16ul * (uint64_t(i) * SF_SLOTS + SFS_SHARP)).v.rgb; return r;
+}
+vec3 light(uint i, ivec2 c) { GBuf g = GBUF(i); Held l = lightAt(i, c); return l.D * unpackE5(g.dAlb) + l.L * unpackE5(g.sAlb) + l.sharp; }
+// A clear coat: odd pixels hold what it mirrors (D: that light, sAlb and fs: the surface's own albedos), even ones the light of the surface itself (D, L). The other half comes from the four pixels around,
+// across or up and down, whichever pair differs less: thin lines stay whole. Textures stay sharp, as light is taken without the albedo
+struct Half { vec3 D, L, S; float n; };
+Half halfAt(Surf a, ivec2 o, vec3 dA, vec3 sA) {
+    Half r = Half(vec3(0), vec3(0), vec3(0), 0.0); if (any(lessThan(o, ivec2(0))) || any(greaterThanEqual(o, ivec2(F.width, F.height)))) return r; uint j = uint(o.y) * F.width + uint(o.x); Surf q = SURF(RT.surf, j);
+    if ((surfFlags(q) & SF_TURNS) == 0u || q.inst != a.inst || dot(unpackN(q.N), unpackN(a.N)) < 0.9) return r; Held l = lightAt(j, o); if (!finite3(l.D + l.L + l.sharp)) return r; r.n = 1.0;
+    if (mirrorTurn(o)) r.S = l.D * unpackE5(GBUF(j).dAlb) + l.sharp; else { r.D = l.D * dA; r.L = l.L * sA; r.S = l.sharp; } return r;
+}
+vec3 coated(Surf a, uint i, ivec2 c) {
+    const bool mirror = mirrorTurn(c); GBuf g = GBUF(i); const vec3 dA = unpackE5(mirror ? g.sAlb : g.dAlb), sA = mirror ? unpackC(g.fs) : unpackE5(g.sAlb); vec3 X[2]; float w[2];
+    for (int k = 0; k < 2; k++) {
+        const ivec2 d = k == 0 ? ivec2(1, 0) : ivec2(0, 1); Half p = halfAt(a, c - d, dA, sA), q = halfAt(a, c + d, dA, sA); const vec3 P = p.D + p.L + p.S, Q = q.D + q.L + q.S; const float n = p.n + q.n, s = lum(P) + lum(Q);
+        X[k] = (P + Q) / max(n, 1.0); w[k] = n == 0.0 ? 0.0 : n == 1.0 ? 1e-3 : 1e-3 + 1.0 / (1e-3 + sqr(abs(lum(P) - lum(Q)) / max(s, 1e-6)));
+    }
+    Held own = lightAt(i, c); vec3 E = mirror ? own.D * unpackE5(g.dAlb) + own.sharp : own.D * dA + own.L * sA + own.sharp; if (!finite3(E)) E = vec3(0);
+    if (w[0] + w[1] > 0.0) return E + (X[0] * w[0] + X[1] * w[1]) / (w[0] + w[1]);
+    return mirror ? E + min(V4(RT.lit + 32ul * uint64_t(i)).v.rgb + V4(RT.lit + 32ul * uint64_t(i) + 16ul).v.rgb, vec3(250.0)) : E; // a thin edge without a neighbour of its kind: the light as it came
+}
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; ivec2 c = ivec2(px); vec3 X = light(i, c); Surf a = SURF(RT.surf, i);
+    if ((surfFlags(a) & SF_SPLIT) != 0u) { // clear glass: this pixel holds the reflection or what lies behind it, the four around it the other
+        vec3 Y = vec3(0); float n = 0.0; const ivec2 at[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+        for (int k = 0; k < 4; k++) { ivec2 o = c + at[k]; if (any(lessThan(o, ivec2(0))) || any(greaterThanEqual(o, ivec2(F.width, F.height)))) continue; uint j = uint(o.y) * F.width + uint(o.x); Surf q = SURF(RT.surf, j); if ((surfFlags(q) & SF_SPLIT) == 0u || q.inst != a.inst || dot(unpackN(q.N), unpackN(a.N)) < 0.9) continue; vec3 l = light(j, o); if (finite3(l)) { Y += l; n++; } }
+        if (n > 0.0) X = 0.5 * (X + Y / n);
+    }
+    if ((surfFlags(a) & SF_TURNS) != 0u) X = coated(a, i, c);
+    uint64_t f = F.film + 16ul * (uint64_t(i) * F.filmStride + FS_COMBINED), s = RT.sfilm + 16ul * uint64_t(i) * SF_SLOTS; vec4 C = V4(f).v; C.rgb += X; C.a += V4(s).v.a; if ((RT.flags & RTF_DIM) != 0u) { vec4 T = V4(RT.medT + 16ul * uint64_t(i)).v; C = vec4(C.rgb * T.rgb + V4(RT.glow + 16ul * uint64_t(i)).v.rgb, 1.0 - (1.0 - C.a) * T.w); } /* smoke and fog in front */
+    if (!finite3(C.rgb)) C = vec4(0, 0, 0, 1);
+    RwV4(RT.color + 16ul * uint64_t(i)).v = C; RwV4(f).v = C;
+}

@@ -1,0 +1,19 @@
+#version 460
+// Visibility of stored samples. mode 0: the pixel's own light sample (blocked: W = 0). mode 1: samples of its spatial partners; the partner traces ours.
+#include "lib/vm_entry.glsl"
+#include "lib/rt_visibility.glsl"
+#include "lib/rt_lowres.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() { // u[0] mode
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; Surf s = SURF(RT.surf, i); if ((surfFlags(s) & (SF_VALID | SF_OFF)) != SF_VALID) return; float width = GBUF(i).width;
+    Seg q[4]; uint n = 4u; for (uint k = 0u; k < 4u; k++) q[k].kind = 0u; ResDI own = DI(RT.di, i);
+    if (pc.u[0] == 0u) { n = 1u; if (own.W > 0.0) q[0] = segLight(s, i, own.id, own.u); }
+    else {
+        vec3 wo = -GBUF(i).D; [[dont_unroll]] for (uint k = 0u; k < RT.pairings; k++) {
+            int j = pairOfLit(ivec2(px), k); if (j < 0) continue; Surf t = SURF(RT.surf, j); if (!pairOk(s, t)) continue;
+            ResDI r = DI(RT.di, j); LightSample l; if (r.W > 0.0 && targetDI(s, wo, r.id, r.u, l) > 0.0) q[k] = segLight(s, i, r.id, r.u);
+            ResGI g = GI(RT.gi, j); if (g.W > 0.0 && targetGI(s, wo, g) > 0.0 && reconnectable(s, wo, g) && reconnectable(t, -GBUF(j).D, g)) q[2u + k] = segX2(s, i, g.x2, unpackN(g.n2));
+        }
+    }
+    [[dont_unroll]] for (uint k = 0u; k < n; k++) { vec3 V = traceSeg(q[k], width); if (q[k].kind >= 2u && maxc(V) > 0.0) V *= mediaLeft(q[k].O, q[k].D, q[k].tm, i * 5u + k + pc.u[0]); uint v = packE5(V); if (pc.u[0] != 0u) VIS(i, 1u + k) = v; else { VIS(i, 0u) = v; if (v == 0u && own.W > 0.0) DI(RT.di, i).W = 0.0; } }
+}

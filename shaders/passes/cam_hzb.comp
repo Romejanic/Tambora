@@ -1,0 +1,15 @@
+#version 460
+// VARIANT REDUCE -DREDUCE=1
+// Smallest depth (depths are reversed: the farthest surface) of each block of 4 x 4 pixels of the camera view, then of 2 x 2 such blocks and so on: cam_cull.comp drops what lies wholly behind it.
+// p[0] levels ; u[0], u[1] cells of this level ; u[2] its first word ; u[3] depth texture ; REDUCE: u[4], u[5] cells of the level below ; u[6] its first word
+#include "lib/common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    uvec2 c = gl_GlobalInvocationID.xy; if (c.x >= pc.u[0] || c.y >= pc.u[1]) return; float m = 3.4e38;
+#ifdef REDUCE
+    for (uint k = 0u; k < 4u; k++) { uvec2 q = c * 2u + uvec2(k & 1u, k >> 1u); if (q.x < pc.u[4] && q.y < pc.u[5]) m = min(m, F32(pc.p[0] + 4ul * (pc.u[6] + q.y * pc.u[4] + q.x)).v); }
+#else
+    for (uint k = 0u; k < 16u; k++) { uvec2 q = c * 4u + uvec2(k & 3u, k >> 2u); if (q.x < F.width && q.y < F.height) m = min(m, texelFetch(sampler2D(uTex[pc.u[3]], uSmp[1]), ivec2(q), 0).r); }
+#endif
+    RwF32(pc.p[0] + 4ul * (pc.u[2] + c.y * pc.u[0] + c.x)).v = m;
+}

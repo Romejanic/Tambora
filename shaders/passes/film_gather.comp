@@ -1,0 +1,93 @@
+#version 460
+// Animations of few samples per frame: before the picture is denoised, each pixel adds the light of the frames before to its own.
+// The light is carried along with the surface at the centre of the pixel (one ray through the middle of the lens), taken only from pixels that
+// showed the same place of the same object, and dropped where the light of this frame differs from it by more than its noise explains.
+// Light divided by colour is gathered, so textures stay as sharp as this frame has them.
+// A pixel at the rim of an object shows a mix of two surfaces whose shares change with every frame: there old light counts for little.
+// Motion blur: a pixel shows a streak. The scene stands at the middle of the shutter time, and p[5] says where every instance was at the middle of the frame before.
+// u[0] 0: this frame's light and the surface of each pixel -> its record ; 1: gather, and write the film. u[1] samples of this frame, u[2] 1: the frame before can be used,
+// u[3] Scene::posed at the frame before, u[4] frames a pixel may hold (float), u[5] lag: standard errors at which old light starts to count less (float), u[6] frames a pixel at a rim may hold (float). u[7] (float, denoised picture) how far outside the colours around the pixel an old colour may lie, as a share of their brightness. p[0] records of the frame before, p[1] of this one, p[2] the denoised picture, if it is that which is gathered (vec4 each; not divided by the colour, which the denoiser has already used), p[4] (float bits, denoised picture) the difference, as a share of the brightness, from which on old colour counts for less: at twice as much it is dropped. p[3] per mesh: where its positions of the frame before are (uint64, 0 not kept), or 0
+#include "lib/vm_entry.glsl"
+#include "lib/trace.glsl"
+#include "lib/camera.glsl"
+#include "lib/path.glsl"
+#include "lib/shade_data.glsl"
+#include "lib/surface.glsl"
+#include "lib/adaptive.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+struct GatherPx { vec4 light; vec4 place; vec4 facing; vec4 now; }; // light: gathered light / colour, a: frames held (between the two steps: where the surface was a frame ago, a: 0 unknown, 1 known, 2 seen through glass) ; place: where the surface is, w: its instance ; facing: its normal, w: depth, 0 nothing ; now: this frame's light / colour, a: its luminance
+layout(buffer_reference, scalar, buffer_reference_align = 16) buffer GatherRef { GatherPx g; };
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer PoseRef { uint64_t at; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer WasRef { Affine m; };
+uint64_t filmAddr(uint i, uint s) { return F.film + 16ul * (uint64_t(i) * F.filmStride + s); }
+bool inside(ivec2 p) { return all(lessThan(uvec2(p), uvec2(F.width, F.height))); }
+uint indexOf(ivec2 p) { return uint(p.y) * F.width + uint(p.x); }
+vec3 tint(vec3 albedo) { return max(albedo, vec3(0.05)); } // a floor: light on black or metal is not blown up and spread
+// Light seen in shiny surfaces, the sum of the samples. What a rough surface shows is a blur that hardly moves: that is shared like all other light.
+// p[8] the roughness from which on it is (two floats): of things that move, and of things that stand still. A reflection slides over a floor only as fast as the camera moves, but over a car that drives by with everything around it
+bool stands(uint inst) { if (inst >= F.instanceCount) return false; Instance I = getInst(inst); if (getMesh(I.mesh).reshaped > pc.u[3]) return false; Affine b = I.toWorldPrev; if (pc.p[5] != 0ul) b = WasRef(pc.p[5] + 48ul * uint64_t(inst)).m;
+    return all(lessThan(abs(b.r0 - I.toWorld.r0) + abs(b.r1 - I.toWorld.r1) + abs(b.r2 - I.toWorld.r2), vec4(vec3(1e-5), 1e-4))); }
+vec3 shine(uint i, bool still) { if (F.shineSlot == NONE) return vec3(0); vec4 s = V4(filmAddr(i, F.shineSlot)).v; float r = uintBitsToFloat(uint(still ? pc.p[8] >> 32 : pc.p[8])); return s.rgb * (1.0 - smoothstep(r - 0.1, r + 0.1, s.a / float(max(pixelSamples(i, pc.u[1]), 1u)))); }
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (!inside(px)) return; uint i = indexOf(px); bool clean = pc.p[2] != 0ul; float n = clean ? 1.0 : float(pixelSamples(i, pc.u[1])); vec3 t = clean ? vec3(1) : tint(V4(filmAddr(i, FS_ALBEDO)).v.rgb / n); uint64_t at = clean ? pc.p[2] + 16ul * i : filmAddr(i, FS_COMBINED);
+    if (pc.u[0] == 0u) {
+        GatherPx r; r.light = r.place = r.facing = vec4(0);
+        vec3 O, D; float tmin, tmax, w0, spread;
+        if (F.cam.type == CAM_PERSP) { vec4 fr = F.cam.frustum; vec2 s = mix(fr.xz, fr.yw, (vec2(px) + 0.5) / vec2(F.width, F.height)); vec3 d = normalize(vec3(s, -1.0)); float cz = max(-d.z, 1e-4); O = xfPoint(F.cam.toWorld, vec3(0)); D = normalize(xfVec(F.cam.toWorld, d)); tmin = F.cam.nearClip / cz; tmax = F.cam.farClip / cz; w0 = 0.0; spread = (fr.y - fr.x) / float(F.width) * cz; }
+        else { CamRay c = camRay(vec2(px) + 0.5, vec2(0.5), 0.0); O = c.O; D = c.D; tmin = c.tmin; tmax = c.tmax; w0 = c.width0; spread = c.spread; }
+        Hit h = traceClosest(O, D, tmin, tmax, RAY_CAMERA | 128u, w0, spread, PF_CAMERA, 0.5);
+        if (h.inst < F.instanceCount) {
+            Instance I = getInst(h.inst); Mesh m = getMesh(I.mesh);
+            if ((m.flags & MESH_FIBRES) == 0u) {
+                uvec3 ix = triIdx(m, h.prim); vec3 p0 = V3(m.pos + 12ul * ix.x).v, p1 = V3(m.pos + 12ul * ix.y).v, p2 = V3(m.pos + 12ul * ix.z).v, Po = (1.0 - h.bary.x - h.bary.y) * p0 + h.bary.x * p1 + h.bary.y * p2;
+                vec3 P = xfPoint(I.toWorld, Po), N = safeNormalize(xfNormal(I.toObject, cross(p1 - p0, p2 - p0)), -D); if (dot(N, D) > 0.0) N = -N; float z = -xfPoint(F.worldToCam, P).z;
+                if (z > 0.0) { r.place = vec4(P, uintBitsToFloat(h.inst)); r.facing = vec4(N, z); bool moved = m.reshaped > pc.u[3], known = !moved; if (moved && pc.p[3] != 0ul) { uint64_t was = PoseRef(pc.p[3] + 8ul * uint64_t(I.mesh)).at; if (was != 0ul) { Po = (1.0 - h.bary.x - h.bary.y) * V3(was + 12ul * ix.x).v + h.bary.x * V3(was + 12ul * ix.y).v + h.bary.y * V3(was + 12ul * ix.z).v; known = true; } } // a mesh in a new pose
+                    bool through = (getMat(instMaterial(I, m, h.prim)).flags & MAT_REFRACTS) != 0u; Affine before = I.toWorldPrev;
+                    if (pc.p[5] != 0ul) { before = WasRef(pc.p[5] + 48ul * uint64_t(h.inst)).m; if (dot(before.r0.xyz, before.r0.xyz) + dot(before.r1.xyz, before.r1.xyz) == 0.0) known = false; } // was not there, or under another number
+                    r.light = vec4(xfPoint(before, Po), !known ? 0.0 : through ? 2.0 : 1.0); }
+            }
+        }
+        vec3 x = (V4(at).v.rgb - (clean ? vec3(0) : shine(i, r.facing.w > 0.0 && stands(floatBitsToUint(r.place.w))))) / n / t; if (!finite3(x)) x = vec3(0); r.now = vec4(x, lum(x));
+        GatherRef(pc.p[1] + 64ul * i).g = r; return;
+    }
+    GatherPx r = GatherRef(pc.p[1] + 64ul * i).g; vec3 x = r.now.rgb, Pp = r.light.xyz; float known = r.light.w, z = r.facing.w; uint inst = floatBitsToUint(r.place.w); bool still = z > 0.0 && stands(inst); vec4 light = vec4(x, 1);
+    vec4 cp = camProject(Pp, F.worldToCamPrev, F.cam.frustumPrev, vec2(0)); float zp = -xfPoint(F.worldToCamPrev, Pp).z;
+    if (pc.u[2] != 0u && known > 0.0 && z > 0.0 && zp > 0.0 && cp.w > 0.0) {
+        vec2 q = (cp.xy / cp.w * 0.5 + 0.5) * vec2(F.width, F.height) - 0.5; ivec2 b = ivec2(floor(q)); vec2 f = q - vec2(b); vec3 sum = vec3(0); float held = 0.0, ws = 0.0;
+        bool glass = known > 1.5 && distance(q, vec2(px)) >= 0.05; if (clean || !glass) for (int k = 0; k < 4; k++) { // what shows through glass moves on its own: only while nothing moves, or (denoised) within the colours around the pixel. Leaves that let some light through count as glass too
+            ivec2 o = ivec2(k & 1, k >> 1), c = b + o; if (!inside(c)) continue; GatherPx old = GatherRef(pc.p[0] + 64ul * indexOf(c)).g;
+            if (old.facing.w <= 0.0 || floatBitsToUint(old.place.w) != inst || abs(dot(old.facing.xyz, Pp - old.place.xyz)) > 0.01 * zp) continue; // another object, or another part of this one
+            vec2 tw = mix(1.0 - f, f, vec2(o)); float w = tw.x * tw.y; sum += old.light.rgb * w; held += old.light.a * w; ws += w;
+        }
+        if (ws > 0.1) {
+            sum /= ws; held = min(held / ws, uintBitsToFloat(pc.u[4]) - 1.0); float lag = uintBitsToFloat(pc.u[5]), rim = uintBitsToFloat(pc.u[6]);
+            bool edge = false; if (clean || rim < uintBitsToFloat(pc.u[4])) for (int k = 0; k < 9; k++) { // at a rim?
+                ivec2 c = px + ivec2(k % 3 - 1, k / 3 - 1); if (k == 4 || !inside(c)) continue; GatherRef e = GatherRef(pc.p[1] + 64ul * indexOf(c));
+                if (e.g.facing.w <= 0.0 || floatBitsToUint(e.g.place.w) != inst || abs(dot(r.facing.xyz, e.g.place.xyz - r.place.xyz)) > 0.01 * z) { held = min(held, rim - 1.0); edge = true; break; }
+            }
+            if (glass && !edge) held = min(held, rim - 1.0);
+            if (edge && clean) { // a denoised rim is smooth because it mixes both sides: the old one is taken as it was, both sides of it, within the range of colours that lie around the pixel now
+                vec3 lo = x, hi = x, mix4 = vec3(0); float all = 0.0;
+                for (int k = 0; k < 9; k++) { ivec2 c = px + ivec2(k % 3 - 1, k / 3 - 1); if (inside(c)) { vec3 e = GatherRef(pc.p[1] + 64ul * indexOf(c)).g.now.rgb; lo = min(lo, e); hi = max(hi, e); } }
+                for (int k = 0; k < 4; k++) { ivec2 o = ivec2(k & 1, k >> 1), c = b + o; if (!inside(c)) continue; vec2 tw = mix(1.0 - f, f, vec2(o)); float w = tw.x * tw.y; mix4 += GatherRef(pc.p[0] + 64ul * indexOf(c)).g.light.rgb * w; all += w; }
+                sum = clamp(mix4 / max(all, 1e-4), lo, hi);
+            }
+            if (lag > 0.0 && held > 0.0) { // has the light changed? the mean of this frame around the pixel against the mean of the old light around where it was
+                float m1 = 0.0, m2 = 0.0, mh = 0.0, d1 = 0.0, d2 = 0.0, cnt = 0.0; int apart = clean ? 3 : 2; ivec2 qc = ivec2(floor(q + 0.5));
+                for (int y = -2; y <= 2; y++) for (int u = -2; u <= 2; u++) { ivec2 d = apart * ivec2(u, y), a = px + d, c = qc + d; if (!inside(a) || !inside(c)) continue; float l = GatherRef(pc.p[1] + 64ul * indexOf(a)).g.now.a; float was = lum(GatherRef(pc.p[0] + 64ul * indexOf(c)).g.light.rgb); m1 += l; m2 += l * l; mh += was; d1 += l - was; d2 += (l - was) * (l - was); cnt += 1.0; }
+                m1 /= cnt; float se = sqrt(max(m2 / cnt - m1 * m1, 0.0) / cnt) + 1e-3 + 0.02 * m1, zz = abs(mh / cnt - m1) / se; if (clean) { d1 /= cnt; zz = abs(d1) / (0.4 * sqrt(max(d2 / cnt - d1 * d1, 0.0)) + 0.01 * m1 + 1e-4); } /* denoised: hardly any noise from pixel to pixel, but patches of it. A difference of one sign all around is other light ; texture is in both and cancels */ held *= clamp(1.0 - (zz - lag) / lag, 0.0, 1.0);
+            }
+            if (clean) { // something that moved on leaves its colours on what was behind it: an old colour far from all that is around the pixel now is not of this place. The small differences between two denoised pictures pass
+                vec3 lo = x, hi = x; for (int k = 0; k < 9; k++) { ivec2 c = px + ivec2(k % 3 - 1, k / 3 - 1); if (inside(c)) { vec3 e = GatherRef(pc.p[1] + 64ul * indexOf(c)).g.now.rgb; lo = min(lo, e); hi = max(hi, e); } }
+                vec3 apart = abs(sum - x); held *= clamp(2.0 - max(apart.r, max(apart.g, apart.b)) / (uintBitsToFloat(uint(pc.p[4])) * (lum(max(x, sum)) + 1e-3)), 0.0, 1.0); // small things out of focus: what they cover is another surface, but the colour is theirs
+                vec3 slack = uintBitsToFloat(pc.u[7]) * (0.5 * hi + 0.5 * lum(hi)); sum = clamp(sum, lo - slack, hi + slack);
+            }
+            if (clean && F.shineSlot != NONE) { // the more of the light around the pixel is a reflection, the less of the old picture
+                float s = 0.0, all = 1e-4; for (int k = 0; k < 9; k++) { ivec2 c = px + ivec2(k % 3 - 1, k / 3 - 1); if (inside(c)) { uint j = indexOf(c); s += lum(shine(j, still)); all += lum(V4(filmAddr(j, FS_COMBINED)).v.rgb); } }
+                held *= clamp(1.0 - s / all / uintBitsToFloat(uint(pc.p[4] >> 32)), 0.0, 1.0);
+            }
+            if (finite3(sum) && finite1(held)) light = vec4((sum * held + x) / (held + 1.0), held + 1.0);
+        }
+    }
+    GatherRef(pc.p[1] + 64ul * i).g.light = light; RwV4 o = RwV4(at); o.v.rgb = light.rgb * t * n + (clean ? vec3(0) : shine(i, still));
+}

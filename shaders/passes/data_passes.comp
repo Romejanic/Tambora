@@ -1,0 +1,43 @@
+#version 460
+// Geometry passes and Cryptomatte from the primary hits. Conventions follow Cycles kernel/film/data_passes.h. p[0] hits
+// VARIANT TOSS -DTOSS=1
+// TOSS: stills whose picture keeps partly transparent surfaces in front (FR_ALPHA_KEPT). Here chance decides, as in every sample before: soft edges in Cryptomatte and Mist are its average.
+// p[1] paths, u[1] 1: the primary rays are there (lens, motion), else they start at the middle of the lens
+#ifdef TOSS
+#include "lib/vm_entry.glsl"
+#include "lib/trace.glsl"
+#else
+#include "lib/surface.glsl"
+#endif
+#include "lib/camera.glsl"
+#include "lib/path.glsl"
+#include "lib/adaptive.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+uint64_t slotAddr(uint i, uint s) { return F.film + 16ul * (uint64_t(i) * F.filmStride + s); }
+void cryptoAdd(uint i, uint base, uint id) { // slots hold (id, coverage) pairs; take the matching or first empty one, else the last
+    for (uint k = 0u; k < F.cryptoLevels * 2u; k++) { uint64_t a = slotAddr(i, base + k / 2u) + 8ul * (k & 1u); uint q = U32(a).v; float w = F32(a + 4ul).v; if (w == 0.0 || q == id || k + 1u == F.cryptoLevels * 2u) { if (w == 0.0) RwU32(a).v = id; RwF32(a + 4ul).v = w + 1.0; return; } }
+}
+vec2 toPixel(vec3 P, Affine w2c, vec4 fr) { vec4 c = camProject(P, w2c, fr, vec2(0)); return (c.xy / c.w * 0.5 + 0.5) * vec2(F.width, F.height); }
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x; if (sharpDone(i)) return; HitRec h = HitBuf(pc.p[0] + SZ_HIT * uint64_t(i)).h; if (h.inst >= F.instanceCount) return;
+#ifdef TOSS
+    if ((getMesh(getInst(h.inst).mesh).flags & MESH_CURVES) == 0u && alphaPresent(h.inst, h.prim)) {
+        vec3 O, D; float w0, spread; if (pc.u[1] != 0u) { Path p = PathBuf(pc.p[1] + SZ_PATH * uint64_t(i)).p; O = p.O; D = p.D; w0 = p.width; spread = p.spread; } else { CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0); O = r.O; D = r.D; w0 = r.width0; spread = r.spread; }
+        vec3 tr = alphaProgram(h.inst, h.prim, h.bary, D, h.t, w0 + spread * h.t, PF_CAMERA); float a = (tr.x + tr.y + tr.z) / 3.0; Rng g = rngInit(px, F.sampleIndex, F.seed, 64u);
+        if (maxc(tr) - minc(tr) <= 0.02 && rand1(g) < a) { // not there: what lies behind it
+            Hit b = traceClosest(O, D, h.t + 20.0 * max(maxc(abs(O + D * h.t)) * 1e-6, h.t * 2e-6), F.cam.farClip, RAY_CAMERA | 128u, w0, spread, PF_CAMERA, rand1(g)); if (b.inst >= F.instanceCount) return; h.t = b.t; h.inst = b.inst; h.prim = b.prim; h.bary = b.bary;
+        }
+    }
+#endif
+    Instance I = getInst(h.inst); Mesh m = getMesh(I.mesh); Material M = getMat(instMaterial(I, m, h.prim)); uvec3 ix = triIdx(m, h.prim); vec3 w = vec3(1.0 - h.bary.x - h.bary.y, h.bary);
+    if (F.dataSlot != NONE) {
+        vec3 Po = w.x * V3(m.pos + 12ul * ix.x).v + w.y * V3(m.pos + 12ul * ix.y).v + w.z * V3(m.pos + 12ul * ix.z).v, P = xfPoint(instXf(I, F.shutterTime), Po); vec3 eye = vec3(F.cam.toWorld.r0.w, F.cam.toWorld.r1.w, F.cam.toWorld.r2.w); bool planar = F.cam.type <= CAM_ORTHO; vec3 off = vec3(0); if ((m.flags & MESH_FIBRES) != 0u) { off = loadSurface(h.inst, h.prim, h.bary, camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), F.shutterTime).D, h.t, 0.0, F.shutterTime).Pobj - Po; Po += off; P = xfPoint(instXf(I, F.shutterTime), Po); } float z = planar ? -xfPoint(F.worldToCam, P).z : length(P - eye);
+        if (F.sampleIndex == 0u || pc.u[0] != 0u) { RwV4(slotAddr(i, F.dataSlot)).v = vec4(z, float(I.passObject), float(M.passIndex), 0); RwV4(slotAddr(i, F.dataSlot + 1u)).v = vec4(P, 0); }
+        float d = F.cam.type == CAM_ORTHO ? z : length(P - eye), mist = saturate((d - F.mistStart) * F.mistInvDepth); if (F.mistFalloff == 0u) mist *= mist; else if (F.mistFalloff == 2u) mist = sqrt(mist);
+        vec2 uv = vec2(0); Attr a; if (findAttr(m, 0u, a)) uv = fetchAttrAt(a, m, h.prim, h.bary).xy; filmDirect(i, F.dataSlot + 2u, vec4(uv, 1.0 - mist, 1));
+        if (planar) { vec3 back = vec3(0), on = vec3(0); if (findAttr(m, ATTR_STEP_PREV, a)) back = fetchAttrAt(a, m, h.prim, h.bary).xyz; if (findAttr(m, ATTR_STEP_NEXT, a)) on = fetchAttrAt(a, m, h.prim, h.bary).xyz;
+            // posNext of a displaced mesh without motion holds the points before displacement
+            vec2 c = toPixel(P, F.worldToCam, F.cam.frustum), p0 = toPixel(xfPoint(I.toWorldPrev, Po + back), F.worldToCamPrev, F.cam.frustumPrev), p1 = toPixel(xfPoint(I.toWorldNext, ((m.flags & MESH_HAS_MOTION) != 0u ? w.x * V3(m.posNext + 12ul * ix.x).v + w.y * V3(m.posNext + 12ul * ix.y).v + w.z * V3(m.posNext + 12ul * ix.z).v + off : Po) + on), F.worldToCamNext, F.cam.frustum); filmDirect(i, F.dataSlot + 3u, vec4(p0 - c, 0, 0)); RwV4 r = RwV4(slotAddr(i, F.dataSlot + 3u)); r.v.zw += c - p1; }
+    }
+    if (F.cryptoSlot != NONE) { uint b = F.cryptoSlot; if ((F.cryptoMask & 1u) != 0u) { cryptoAdd(i, b, I.cryptoObject); b += F.cryptoLevels; } if ((F.cryptoMask & 2u) != 0u) { cryptoAdd(i, b, M.cryptoHash); b += F.cryptoLevels; } if ((F.cryptoMask & 4u) != 0u) cryptoAdd(i, b, I.cryptoAsset); }
+}

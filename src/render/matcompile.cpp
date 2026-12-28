@@ -1,0 +1,67 @@
+// GLSL -> SPIR-V for compiled materials (matgen.h): glslang, then the SPIR-V optimiser with the passes of `glslc -O`
+// (tools/shaderbuild/spvbuild.py), the same as for the library's own shaders. Both are built from source with
+// the library (CMakeLists.txt, tools/shadercomp, TB_MATCOMPILE); without them the interpreter runs every material.
+#include "render/matgen.h"
+#ifdef TB_MATCOMPILE
+#include <glslang/Public/ShaderLang.h>
+#include <glslang/Public/ResourceLimits.h>
+#include <SPIRV/GlslangToSpv.h>
+#include <spirv-tools/optimizer.hpp>
+#include <mutex>
+#include <map>
+#include <set>
+#include <cstring>
+#endif
+
+namespace tb {
+#ifdef TB_MATCOMPILE
+bool materialCompiler() { return true; }
+
+// The optimiser inlines every function. A scene's thousand instructions each call a few large helpers (closures, textures), and inlining
+// all of them runs out of ids (Classroom). So large helpers that are called from more than one place stay calls through the optimiser (the
+// driver inlines what it likes): Function Control DontInline while it runs, cleared after. What touches the fixed registers (vmFixed) is always
+// inlined, so that the optimiser turns them into variables. mark false: clear the bits again.
+static void keepCalls(std::vector<uint32_t>& w, bool mark) {
+    std::map<uint32_t, std::string> names; std::map<uint32_t, uint32_t> calls; std::vector<std::pair<size_t, size_t>> fns; uint32_t regs = ~0u;
+    for (size_t i = 5, start = 0; i < w.size() && (w[i] >> 16); i += w[i] >> 16) {
+        const uint32_t n = w[i] >> 16, op = w[i] & 0xffffu;
+        if (op == 5 && n > 2) { names[w[i + 1]] = std::string((const char*)&w[i + 2], strnlen((const char*)&w[i + 2], (n - 2) * 4)); if (names[w[i + 1]] == "vmFixed") regs = w[i + 1]; } // OpName
+        if (op == 54) start = i;                                                     // OpFunction
+        if (op == 56) fns.emplace_back(start, i);                                    // OpFunctionEnd
+        if (op == 57 && n > 3) calls[w[i + 3]]++;                                    // OpFunctionCall
+    }
+    for (auto [a, b] : fns) {
+        uint32_t& control = w[a + 3]; if (!mark) { control &= ~2u; continue; }
+        const uint32_t id = w[a + 2]; const std::string& nm = names[id]; size_t size = 0; bool touches = false;
+        for (size_t j = a; j < b; j += w[j] >> 16) { size++; for (size_t k = 1; k < (w[j] >> 16) && !touches; k++) touches = w[j + k] == regs; }
+        if (size > 60 && calls[id] >= 2 && !touches && nm.rfind("main", 0) != 0 && nm.rfind("vmMat_", 0) != 0 && nm.rfind("vmCompiled", 0) != 0) control = (control & ~1u) | 2u;
+    }
+}
+
+bool compileGlsl(const std::string& glsl, std::vector<uint32_t>& out, std::string& why) {
+    static std::once_flag once; std::call_once(once, [] { glslang::InitializeProcess(); }); // never finalised: compiles may run until the process ends
+    std::vector<uint32_t> w;
+    {
+        glslang::TShader sh(EShLangCompute); const char* text = glsl.c_str(); const int len = (int)glsl.size(); sh.setStringsWithLengths(&text, &len, 1);
+        sh.setPreamble("#extension GL_GOOGLE_cpp_style_line_directive : enable\n"); // the source was preprocessed: #line with file names
+        sh.setEnvInput(glslang::EShSourceGlsl, EShLangCompute, glslang::EShClientVulkan, 100); sh.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
+        sh.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6); sh.setEntryPoint("main");
+        const EShMessages msg = EShMessages(EShMsgSpvRules | EShMsgVulkanRules);
+        if (!sh.parse(GetDefaultResources(), 460, false, msg)) { why = sh.getInfoLog(); return false; }
+        glslang::TProgram pr; pr.addShader(&sh); if (!pr.link(msg)) { why = pr.getInfoLog(); return false; }
+        glslang::SpvOptions so; so.disableOptimizer = true; so.validate = false; spv::SpvBuildLogger log; glslang::GlslangToSpv(*pr.getIntermediate(EShLangCompute), w, &log, &so);
+        if (w.empty()) { why = "glslang: no SPIR-V " + log.getAllMessages(); return false; }
+    }
+    keepCalls(w, true);
+    spvtools::Optimizer opt(SPV_ENV_VULKAN_1_3); std::string msg;
+    opt.SetMessageConsumer([&](spv_message_level_t l, const char*, const spv_position_t&, const char* m) { if (l <= SPV_MSG_ERROR && msg.size() < 4096) msg += std::string(m) + "\n"; });
+    opt.RegisterPerformancePasses(); std::vector<uint32_t> res;
+    spvtools::ValidatorOptions vo; vo.SetScalarBlockLayout(true); // buffer_reference blocks are `scalar` (as glslc -O validates them)
+    if (!opt.Run(w.data(), w.size(), &res, vo, false)) { why = "SPIR-V optimiser: " + msg; return false; }
+    keepCalls(res, false); out = std::move(res); return true;
+}
+#else
+bool materialCompiler() { return false; }
+bool compileGlsl(const std::string&, std::vector<uint32_t>&, std::string& why) { why = "built without the material compiler"; return false; }
+#endif
+} // namespace tb

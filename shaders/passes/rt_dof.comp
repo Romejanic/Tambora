@@ -1,0 +1,88 @@
+#version 460
+// Depth of field of the real-time path. A lens sampled with one or two rays per pixel frays every edge that is out of focus, and the denoisers, whose guides fray with it, cannot mend that.
+// So the picture is rendered through a pinhole and blurred here by distance, before antialiasing or upscaling, where colour and depth still belong to the same ray.
+// STEP 0: blur of each pixel ; 1: largest foreground blur per 8 x 8 tile ; 2: the same for the tiles it reaches ; 3: gather.
+// After a denoiser that upscales (Open Image Denoise 3) the picture has another size than the frame: p[3] is that picture (half floats), 0: RT.color ; u[4..5] its size
+// p[0] prepared pixels ; p[1], p[2] tiles before and after step 2 ; u[0] tiles across, u[1] down ; u[2] blur in pixels per unit of |1 / distance - 1 / focus| (float), u[3] largest blur in pixels (float)
+#include "lib/rt_images.glsl"
+#include "lib/reservoir.glsl"
+layout(constant_id = 0) const uint STEP = 0u;
+layout(local_size_x = 8, local_size_y = 8) in;
+const float LEAST = 0.6; // a smaller blur stays inside the pixel
+layout(buffer_reference, scalar, buffer_reference_align = 16) buffer Prep { uvec2 color; float blur; float pad; }; // blur: radius in pixels, positive in front of the focus, negative behind it
+vec4 color(Prep p) { return vec4(unpackHalf2x16(p.color.x), unpackHalf2x16(p.color.y)); }
+Prep prep(ivec2 c) { return Prep(pc.p[0] + 16ul * uint64_t(uint(c.y) * pc.u[4] + uint(c.x))); }
+layout(buffer_reference, scalar, buffer_reference_align = 8) buffer Half4Ref { uvec2 v; };
+Half4Ref big(ivec2 c) { return Half4Ref(pc.p[3] + 8ul * uint64_t(uint(c.y) * pc.u[4] + uint(c.x))); }
+float aperture(vec2 v) { // length of v where the rim of the lens is 1
+    v.x *= F.cam.apertureRatio; if (F.cam.blades < 3u) return length(v);
+    const float part = TWO_PI / float(F.cam.blades), a = mod(atan(v.y, v.x + 1e-20) - F.cam.bladeRot, part) - 0.5 * part; return length(v) * cos(a) / cos(0.5 * part);
+}
+float stretch() { return 1.0 / F.cam.apertureRatio; } // how much wider than high the blur is
+float round_(float r) { return PI * r * max(r * stretch(), 0.64); } // pixels in a blur of radius r, if the lens is round (squeezed until it is thinner than a pixel, it still fills a column)
+float corners() { const float n = float(F.cam.blades); return n < 3.0 ? 1.0 : n * sin(TWO_PI / n) / TWO_PI; } // what a polygon has of the circle around it
+float covers(vec2 o, float r) { return clamp(r - aperture(o) + 0.5, 0.0, 1.0) / max(round_(r) * corners(), 1.0); } // share of its light that a pixel blurred over r leaves at o
+
+float blurAt(float z) { // per unit of p.u[2]
+    if (z >= 0.5 * FAR_Z) return F.cam.type == CAM_ORTHO ? -1e30 : -1.0 / F.cam.focusDist;
+    return F.cam.type == CAM_ORTHO ? (F.cam.focusDist - z) / (F.cam.focusDist * F.cam.focusDist) : 1.0 / max(z, 1e-6) - 1.0 / F.cam.focusDist;
+}
+bool inside(ivec2 c) { return all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, ivec2(F.width, F.height))); }
+uint at(ivec2 c) { return uint(c.y) * F.width + uint(c.x); }
+float bend(Surf s, ivec2 c) { // curvature of the surface, from the neighbours
+    float k = 0.0, n = 0.0; for (int j = 0; j < 4; j++) { const ivec2 o = c + ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1))[j]; if (!inside(o)) continue; Surf q = SURF(RT.surf, at(o)); if ((surfFlags(q) & SF_VALID) == 0u || q.inst != s.inst) continue; k += length(unpackN(q.N) - unpackN(s.N)) / max(length(q.P - s.P), 1e-9); n++; }
+    return n > 0.0 ? k / n : 0.0;
+}
+// Distance along the view at which the eye finds what this pixel shows: the surface, or the image in a mirror or behind glass. Curved mirrors hold it close to their surface.
+float seen(Surf s, ivec2 c) {
+    const float z = -xfPoint(F.worldToCam, s.P).z; if ((surfFlags(s) & SF_TURNS) != 0u) return z; // coated: as far as the surface
+    const vec2 way = V4(RT.sfilm + 16ul * (uint64_t(at(c)) * SF_SLOTS + SFS_GUIDE)).v.xy; const bool split = (surfFlags(s) & SF_SPLIT) != 0u, mirror = split ? ((c.x + c.y) & 1) != 0 : (surfFlags(s) & (SF_TRANSMITS | SF_CLEAR)) == 0u;
+    float on = way.y > 0.0 ? way.y - s.t : split || surfAlpha(s) < 0.0025 && unpackHalf2x16(s.dsLum).x < 0.05 ? (!mirror && way.x > s.t ? way.x - s.t : way.x) : 0.0; // way.x counts from the camera behind transparent surfaces, from the surface otherwise
+    if (on <= 0.0 || s.t <= 0.0) return z; if (mirror) on /= 1.0 + 2.0 * bend(s, c) * on; return F.cam.type == CAM_ORTHO ? z + on : z * (s.t + on) / s.t;
+}
+void prepare(const ivec2 to) {
+    const ivec2 c = pc.p[3] == 0ul ? to : clamp(ivec2(floor((vec2(to) + 0.5) * vec2(F.width, F.height) / vec2(pc.u[4], pc.u[5]) - F.jitter)), ivec2(0), ivec2(F.width, F.height) - 1); const uint i = at(c);
+    const float most = uintBitsToFloat(pc.u[3]); Surf s = SURF(RT.surf, i); float blur = blurAt((surfFlags(s) & SF_VALID) != 0u ? seen(s, c) : FAR_Z);
+    if ((surfFlags(s) & SF_SPLIT) != 0u) { // clear glass: neighbours take turns with what it mirrors and what lies behind it (rt_gbuf). The brighter of the two decides
+        float sum = 0.0, n = 0.0;
+        for (int k = 0; k < 5; k++) {
+            const ivec2 o = c + ivec2[5](ivec2(0), ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1))[k]; if (!inside(o)) continue; const uint j = at(o); Surf q = SURF(RT.surf, j); if ((surfFlags(q) & SF_SPLIT) == 0u || q.inst != s.inst) continue;
+            const uint64_t f = RT.sfilm + 16ul * (uint64_t(j) * SF_SLOTS); const float w = (k == 0 ? 4.0 : 1.0) * (min(lum(V4(f).v.rgb + V4(f + 16ul * SFS_SHARP).v.rgb), 100.0) + 1e-4); sum += w * blurAt(seen(q, o)); n += w; // the pixel itself counts as much as its four neighbours together
+        }
+        blur = sum / n;
+    }
+    Prep p = prep(to); if (pc.p[3] != 0ul) p.color = big(to).v; else { const vec4 C = clamp(V4(RT.color + 16ul * uint64_t(i)).v, vec4(-65000.0), vec4(65000.0)); p.color = uvec2(packHalf2x16(C.rg), packHalf2x16(C.ba)); } p.blur = clamp(blur * uintBitsToFloat(pc.u[2]), -most, most); p.pad = 0.0;
+}
+
+void main() {
+    const ivec2 size = ivec2(pc.u[4], pc.u[5]), tiles = ivec2(pc.u[0], pc.u[1]), c = ivec2(gl_GlobalInvocationID.xy);
+    if (STEP == 1u) {
+        if (any(greaterThanEqual(c, tiles))) return; float m = 0.0;
+        for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { const ivec2 q = c * 8 + ivec2(x, y); if (all(lessThan(q, size))) m = max(m, prep(q).blur); }
+        RwF32(pc.p[1] + 4ul * uint(c.y * tiles.x + c.x)).v = m; return;
+    }
+    if (STEP == 2u) {
+        if (any(greaterThanEqual(c, tiles))) return; const float wide = stretch(); float m = 0.0;
+        const ivec2 n = ivec2(ceil(min(uintBitsToFloat(pc.u[3]) * vec2(wide, 1.0) / 8.0, vec2(tiles)))), a = max(-n, -c), b = min(n, tiles - 1 - c); // never beyond the picture: a lens of ratio 0.01 reaches 100 times as far to the sides
+        for (int y = a.y; y <= b.y; y++) for (int x = a.x; x <= b.x; x++) { const ivec2 q = c + ivec2(x, y); const float r = F32(pc.p[1] + 4ul * uint(q.y * tiles.x + q.x)).v; if (r > m && length(vec2(float(max(abs(x) - 1, 0)) / wide, max(abs(y) - 1, 0))) * 8.0 <= r + 1.0) m = r; }
+        RwF32(pc.p[2] + 4ul * uint(c.y * tiles.x + c.x)).v = m; return;
+    }
+    if (any(greaterThanEqual(c, size))) return;
+    if (STEP == 0u) { prepare(c); return; }
+    Prep P = prep(c); const float own = abs(P.blur), near = F32(pc.p[2] + 4ul * uint((c.y >> 3) * tiles.x + (c.x >> 3))).v; if (own < LEAST && near < LEAST) return;
+    // Two layers: this pixel's own, with all behind it, inside its own blur ; what lies in front and spreads over it. Golden-angle spirals, turned per pixel and frame: the history averages them.
+    const float start = TWO_PI * fract(52.9829189 * fract(dot(vec2(c) + 5.588238 * float(RT.frame & 63u), vec2(0.06711056, 0.00583715)))), wide = stretch();
+    float bw = 1.0 / max(round_(own) * corners(), 1.0), fw = 0.0; vec4 back = color(P) * bw, front = vec4(0.0);
+    for (int layer = 0; layer < 2; layer++) {
+        const float R = layer == 0 ? own : near; if (R < LEAST) continue; const int n = int(clamp(2.0 * R * R, 12.0, 128.0)); const float area = round_(R) / float(n);
+        for (int k = 0; k < n; k++) {
+            const float a = start + 2.39996323 * float(k); const vec2 o = R * sqrt((float(k) + 0.5) / float(n)) * vec2(wide * cos(a), sin(a)); const ivec2 q = c + ivec2(round(o)); if (q == c || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+            Prep Q = prep(q); const float ahead = smoothstep(0.5, 1.5, Q.blur - P.blur), r = abs(Q.blur);
+            if (layer == 0) { const float w = area * (1.0 - ahead) * covers(o, max(mix(r, own, smoothstep(0.5, 1.5, P.blur - Q.blur)), LEAST)); back += w * color(Q); bw += w; }
+            if (ahead > 0.0 && (layer == 0) == (Q.blur <= 0.0)) { const float w = area * ahead * covers(o, max(r, LEAST)); front += w * color(Q); fw += w; }
+        }
+    }
+    const vec4 C = mix(back / bw, front / max(fw, 1e-6), min(fw, 1.0));
+    if (pc.p[3] != 0ul) { big(c).v = uvec2(packHalf2x16(C.rg), packHalf2x16(C.ba)); return; }
+    const uint i = at(c); RwV4(RT.color + 16ul * uint64_t(i)).v = C; RwV4(F.film + 16ul * (uint64_t(i) * F.filmStride + FS_COMBINED)).v = C;
+}

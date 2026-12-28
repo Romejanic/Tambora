@@ -1,0 +1,22 @@
+#version 460
+// Temporal antialiasing: jittered frames are gathered in a reprojected history, which is clipped to the colours around the pixel.
+#include "lib/rt_images.glsl"
+#include "lib/reservoir.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+vec4 at(uint64_t b, ivec2 c) { c = clamp(c, ivec2(0), ivec2(F.width, F.height) - 1); return V4(b + 16ul * uint64_t(uint(c.y) * F.width + uint(c.x))).v; }
+vec4 comp(vec4 c) { return vec4(c.rgb / (1.0 + maxc(c.rgb)), c.a); } vec4 expand(vec4 c) { return vec4(c.rgb / max(1.0 - maxc(c.rgb), 1e-4), c.a); } // bright pixels must not own the average
+vec4 ycc(vec4 c) { return vec4(nrdToYCoCg(c.rgb), c.a); }
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; ivec2 c = ivec2(px); uint i = px.y * F.width + px.x; vec4 C = comp(max(at(RT.color, c), vec4(0))), O = C;
+    if (RT.age > 0u) {
+        vec4 m = vec4(0), m2 = vec4(0); float zn = 1e30; ivec2 zc = c;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec2 k = clamp(c + ivec2(x, y), ivec2(0), ivec2(F.width, F.height) - 1); vec4 v = ycc(comp(max(at(RT.color, k), vec4(0)))); m += v; m2 += v * v; float z = abs(imageLoad(uImg[RT.imgZ], k).x); if (z < zn) { zn = z; zc = k; } }
+        m /= 9.0; vec4 sd = sqrt(max(m2 / 9.0 - m * m, vec4(0))); vec2 h = vec2(px) + imageLoad(uImg[RT.imgMv], zc).xy * vec2(F.width, F.height); // pixel index space
+        if (h.x >= -0.5 && h.y >= -0.5 && h.x <= float(F.width) - 0.5 && h.y <= float(F.height) - 0.5) {
+            ivec2 b = ivec2(floor(h)); vec2 f = h - vec2(b); vec2 w[4]; w[0] = f * (-0.5 + f * (1.0 - 0.5 * f)); w[1] = 1.0 + f * f * (-2.5 + 1.5 * f); w[2] = f * (0.5 + f * (2.0 - 1.5 * f)); w[3] = f * f * (-0.5 + 0.5 * f); vec4 H = vec4(0); // Catmull-Rom
+            for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { float q = w[x].x * w[y].y; if (q != 0.0) H += comp(at(RT.taaPrev, b + ivec2(x - 1, y - 1))) * q; }
+            vec4 hy = ycc(max(H, vec4(0))), d = hy - m, r = abs(d) / max(sd * 1.5, vec4(1e-5)); float k = max(max(r.x, r.y), max(r.z, r.w)); if (k > 1.0) hy = m + d / k; H = vec4(nrdFromYCoCg(hy.rgb), hy.a); O = mix(H, C, max(1.0 / float(RT.age + 1u), (RT.flags & RTF_CHANGED) != 0u ? mix(0.4, RT.taaAlpha, imageLoad(uImg[RT.imgConf], zc).x) : RT.taaAlpha));
+        }
+    }
+    O = expand(O); if (!finite3(O.rgb)) O = vec4(0, 0, 0, 1); RwV4(RT.taa + 16ul * uint64_t(i)).v = O; RwV4(F.film + 16ul * (uint64_t(i) * F.filmStride + FS_COMBINED)).v = O;
+}

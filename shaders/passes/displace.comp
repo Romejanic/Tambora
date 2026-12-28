@@ -1,0 +1,22 @@
+#version 460
+// True displacement, once per mesh. One offset per vertex (so shared edges cannot open): the first triangle at the vertex whose material displaces decides, as in Cycles.
+// p[0] positions, p[1] positions at shutter close, p[2], p[3] results (p[3] 0: not moving), p[4] adjacency (vertCount + 1 offsets, then corner ids), p[5] bounds (6 ordered uints) ; u[0] instance, u[1] vertices, u[2] 1: the mesh has corner normals
+#include "lib/spec.glsl"
+#include "lib/vm_entry.glsl"
+layout(local_size_x = 64) in;
+uint order(float f) { uint b = floatBitsToUint(f); return (b >> 31) != 0u ? ~b : b | 0x80000000u; } // unsigned order = float order
+void grow(vec3 p) { for (int k = 0; k < 3; k++) { atomicMin(RwU32(pc.p[5] + 4ul * k).v, order(p[k])); atomicMax(RwU32(pc.p[5] + 12ul + 4ul * k).v, order(p[k])); } }
+void main() {
+    uint v = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 65536u, nv = pc.u[1]; if (v >= nv) return; vec3 p = V3(pc.p[0] + 12ul * v).v, off = vec3(0); Instance I = getInst(pc.u[0]); Mesh m = getMesh(I.mesh);
+    uint a = U32(pc.p[4] + 4ul * v).v, b = U32(pc.p[4] + 4ul * (v + 1u)).v, prog = NONE, c = 0u; vec3 N = vec3(0);
+    for (uint q = a; q < b && q - a < 4096u; q++) { // corners are in triangle order
+        uint k = U32(pc.p[4] + 4ul * (nv + 1u + q)).v; if (prog == NONE) { prog = getMat(instMaterial(I, m, k / 3u)).pcDisplace; c = k; if (prog != NONE && pc.u[2] != 0u) break; }
+        uvec3 ix = triIdx(m, k / 3u); vec3 o = V3(pc.p[0] + 12ul * ix.x).v; N += cross(V3(pc.p[0] + 12ul * ix.y).v - o, V3(pc.p[0] + 12ul * ix.z).v - o);
+    }
+    if (prog != NONE) {
+        uint k = c % 3u; ShadeData s = loadSurface(pc.u[0], c / 3u, vec2(k == 1u ? 1.0 : 0.0, k == 2u ? 1.0 : 0.0), vec3(0, 0, -1), 0.0, 0.0, 0.0); if (s.backface) { s.N = -s.N; s.Ng = -s.Ng; s.backface = false; }
+        if (pc.u[2] == 0u) { s.Nobj = safeNormalize(N, s.Nobj); s.N = safeNormalize(xfNormal(I.toObject, s.Nobj), s.Ng); } // flat meshes are displaced along smooth normals
+        s.I = s.N; s.dPdx = s.dPdy = vec3(0); s.dbdx = s.dbdy = vec2(0); s.pathFlags = 0u; off = xfVec(I.toObject, vmDisplace(prog, s)); if (!finite3(off)) off = vec3(0);
+    }
+    p += off; RwV3(pc.p[2] + 12ul * v).v = p; if (finite3(p)) grow(p); if (pc.p[3] != 0ul) { p = V3(pc.p[1] + 12ul * v).v + off; RwV3(pc.p[3] + 12ul * v).v = p; if (finite3(p)) grow(p); }
+}

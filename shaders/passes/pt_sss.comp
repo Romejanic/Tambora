@@ -1,0 +1,12 @@
+#version 460
+// Queued subsurface walks, some steps at a time (lib/sss_walk.glsl).
+// Paths that reach the surface again get a hit record and PS_SSS_EXIT and join the next shading pass, which treats the exit as a white Lambert surface.
+// p[0] hits, p[1] paths, p[2] queue in, p[3] counters, p[4] next path queue, p[5] queue for unfinished walks, p[7] SssRec ; u[0] steps in this pass, u[1] counter of p[4]
+#include "lib/sss_walk.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    if (QUEUE_INDEX >= U32(pc.p[3] + 4ul * CNT_SSS_CUR).v) return; uint px = U32(pc.p[2] + 4ul * QUEUE_INDEX).v; Path p = PathBuf(pc.p[1] + SZ_PATH * px).p; SssRec r = SssBuf(pc.p[7] + SZ_SSS * px).r;
+    HitRec h; const uint end = sssWalk(px, p, r, pc.u[0], h); if (end == WALK_LOST) return; PathBuf(pc.p[1] + SZ_PATH * px).p = p;
+    if (end == WALK_OUT) { HitBuf(pc.p[0] + SZ_HIT * px).h = h; uint n = atomicAdd(RwU32(pc.p[3] + 4ul * pc.u[1]).v, 1u); RwU32(pc.p[4] + 4ul * n).v = px; }
+    else { SssBuf(pc.p[7] + SZ_SSS * px).r.step = r.step; uint n = atomicAdd(RwU32(pc.p[3] + 4ul * CNT_SSS).v, 1u); RwU32(pc.p[5] + 4ul * n).v = px; }
+}

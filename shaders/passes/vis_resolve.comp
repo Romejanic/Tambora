@@ -1,0 +1,22 @@
+#version 460
+// Visibility buffer -> Hit records. Barycentrics come from the pixel's own ray, so they are as exact as a traced hit.
+#include "lib/camera.glsl"
+#include "lib/surface.glsl"
+#include "lib/path.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 3, rg32ui) uniform readonly uimage2D uVis[];
+void main() { // p[0] hits out ; u[0] storage slot of the visibility image
+    uvec2 px = gl_GlobalInvocationID.xy; if (px.x >= F.width || px.y >= F.height) return; uint i = px.y * F.width + px.x;
+    uvec2 v = imageLoad(uVis[pc.u[0]], ivec2(px)).xy; HitRec h; h.t = -1.0; h.inst = NONE; h.prim = 0u; h.bary = vec2(0);
+    if (v.x != 0u) {
+        CamRay r = camRay(vec2(px) + 0.5 + F.jitter, vec2(0.5), 0.0); Instance I = getInst(v.x - 1u); Mesh m = getMesh(I.mesh); uvec3 ix = triIdx(m, v.y);
+        if ((m.flags & MESH_FIBRES) != 0u) { // the pixel's ray against the strand or sphere itself
+            h.inst = v.x - 1u; h.prim = v.y; float minR = fibreMinR(abs(xfPoint(F.worldToCam, xfPoint(I.toWorld, V3(m.pos + 12ul * ix.x).v)).z)); if ((m.flags & MESH_CURVES) != 0u) curveRay(I, m, v.y, r.O, r.D, minR, h.bary, h.t); else if (!pointHit(I, m, v.y, r.O, r.D, 0.0, 1e30, 0.0, minR * 1.01, h.t, h.bary)) h.inst = NONE;
+            HitBuf(pc.p[0] + uint64_t(i) * 20ul).h = h; return;
+        }
+        vec3 a = xfPoint(I.toWorld, V3(m.pos + 12ul * ix.x).v), e1 = xfPoint(I.toWorld, V3(m.pos + 12ul * ix.y).v) - a, e2 = xfPoint(I.toWorld, V3(m.pos + 12ul * ix.z).v) - a;
+        vec3 pv = cross(r.D, e2), tv = r.O - a, qv = cross(tv, e1); float det = dot(e1, pv);
+        if (abs(det) > 0.0) { vec2 b = clamp(vec2(dot(tv, pv), dot(r.D, qv)) / det, vec2(0), vec2(1)); float s = b.x + b.y; if (s > 1.0) b /= s; h.bary = b; h.t = max(dot(a + b.x * e1 + b.y * e2 - r.O, r.D), 0.0); h.inst = v.x - 1u; h.prim = v.y; }
+    }
+    HitBuf(pc.p[0] + uint64_t(i) * 20ul).h = h;
+}
