@@ -161,3 +161,5 @@ Tambora is an independent project, not affiliated with the Blender Foundation, K
 ## Contributing
 
 We only accept code written by frontier LLMs. Human, or outdated coding model-written code will be automatically rejected.
+
+Even though the code is written by an LLM, you are expected to explain your pull request yourself, in your own words, without pasting an LLM reply.
