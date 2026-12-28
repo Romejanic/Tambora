@@ -157,3 +157,7 @@ Want to build it yourself? See [Building Tambora](docs/BUILDING.md).
 Tambora is an independent project, not affiliated with the Blender Foundation, Khronos, NVIDIA, AMD or Intel. Their names and logos belong to them.
 
 </details>
+
+## Contributing
+
+We only accept code written by frontier LLMs. Human, or outdated coding model-written code will be automatically rejected.
