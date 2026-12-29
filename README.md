@@ -23,6 +23,11 @@
 
 <p align="center"><i>Measured on an RTX 5090. Still, viewport and film: the Barbershop scene.</i><br><a href="docs/BENCHMARKS.md">All numbers, and how they were measured</a></p>
 
+<p align="center">
+  <img src="docs/readme/trailer.webp" width="100%" alt="Ten seconds from the trailer: light fills the Barbershop, 5.6 times faster than Cycles, the live viewport beside the final render, films made with Fast Animation"><br>
+  <i>Ten seconds from the trailer. The whole one, with sound: <a href="docs/readme/trailer.mp4?raw=true">download (47 seconds, 9 MB)</a></i>
+</p>
+
 ## Work in the light
 
 The viewport is ray traced while you work. Move a lamp, change a color, add a chair: you see it at once, and very close to the final render.
@@ -160,7 +165,7 @@ Want to build it yourself? See [Building Tambora](docs/BUILDING.md).
 <details>
 <summary><b>Scenes and licence</b></summary>
 
-**Scenes:** "Agent 327 Barbershop" and "Sprite Fright" by Blender Studio, CC-BY. "Classroom" by Christophe Seux, CC0. "Lone Monk" by Carlo Bergonzini / Monorender, CC-BY. "Barcelona Pavilion" by Hamza Cheggour (eMirage), base model and textures by Claudio Andres, architecture by Ludwig Mies van der Rohe. "Flat Archiviz" by Flavio Della Tommasa, malapixel.com, CC-BY. "The Junk Shop" by Alex Treviño, original concept by Anaïs Maamar, CC-BY. Car from "BMW27" by Mike Pan; the showroom around it and all camera moves are new. None of the authors is connected with Tambora.
+**Scenes:** "Agent 327 Barbershop" and "Sprite Fright" by Blender Studio, CC-BY. "Classroom" by Christophe Seux, CC0. "Lone Monk" by Carlo Bergonzini / Monorender, CC-BY. "Barcelona Pavilion" by Hamza Cheggour (eMirage), base model and textures by Claudio Andres, architecture by Ludwig Mies van der Rohe. "Flat Archiviz" by Flavio Della Tommasa, malapixel.com, CC-BY. "The Junk Shop" by Alex Treviño, original concept by Anaïs Maamar, CC-BY. Car from "BMW27" by Mike Pan; the showroom around it and all camera moves are new. None of the authors is connected with Tambora. Trailer music: MajinBlue.
 
 **Licence:** [GNU GPL 3.0 or later](LICENSE). Your renders are yours. This software contains source code provided by NVIDIA Corporation (NRD, under its own licence). Parts from other projects are listed in [THIRD_PARTY.md](docs/THIRD_PARTY.md).
 
