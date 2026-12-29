@@ -25,7 +25,7 @@
 
 <p align="center">
   <img src="docs/readme/trailer.webp" width="100%" alt="Ten seconds from the trailer: light fills the Barbershop, 5.6 times faster than Cycles, the live viewport beside the final render, films made with Fast Animation"><br>
-  <i>Ten seconds from the trailer. The whole one, with sound: <a href="docs/readme/trailer.mp4?raw=true">download (47 seconds, 9 MB)</a></i>
+  <i>Ten seconds from the trailer</i>
 </p>
 
 ## Work in the light
