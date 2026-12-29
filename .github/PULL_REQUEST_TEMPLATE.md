@@ -1,4 +1,4 @@
-<!-- We only accept code written by frontier LLMs. Pull requests with parts left empty will be closed. -->
+<!-- We only accept code written by frontier LLMs (as available to the public). Pull requests with parts left empty will be closed. -->
 
 ## Which model wrote the code?
 

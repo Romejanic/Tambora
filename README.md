@@ -23,12 +23,6 @@
 
 <p align="center"><i>Measured on an RTX 5090. Still, viewport and film: the Barbershop scene.</i><br><a href="docs/BENCHMARKS.md">All numbers, and how they were measured</a></p>
 
-<!-- TRAILER WITH SOUND: edit this file on github.com, drag docs/readme/trailer.mp4 onto this line, and delete the picture and the caption below. -->
-<p align="center">
-  <img src="docs/readme/trailer.webp" width="100%" alt="Ten seconds from the trailer: light fills the Barbershop, 5.6 times faster than Cycles, the live viewport beside the final render, films made with Fast Animation"><br>
-  <i>Ten seconds from the trailer. The whole one, with sound: <a href="docs/readme/trailer.mp4?raw=true">download (47 seconds, 9 MB)</a></i>
-</p>
-
 ## Work in the light
 
 The viewport is ray traced while you work. Move a lamp, change a color, add a chair: you see it at once, and very close to the final render.
@@ -51,6 +45,22 @@ The button for the finished film. Each frame gets only 8 samples, and more where
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/chart_animation_dark.png">
   <img src="docs/readme/chart_animation_light.png" width="100%" alt="Render time for one minute of film, Cycles as each file is set against Fast Animation. Barbershop 12.4 hours against 13 minutes, Pavilion 3.8 hours against 9 minutes, Flat 3.3 hours against 12 minutes, Classroom 72 minutes against 7 minutes, Junk Shop 53 minutes against 7 minutes. Not equal quality.">
 </picture>
+
+## How is it different from Cycles?
+
+Both follow rays of light through your scene. The difference is how many they need.
+
+**Cycles works out every pixel on its own.** It sends many rays per pixel and follows each one from surface to surface. The more it sends, the cleaner and more exact the picture gets, and the longer you wait.
+
+**Tambora lets pixels help each other.** It works like the ray tracing in modern games:
+
+1. **Few rays.** At most 32 samples per pixel for a final picture, unless you ask for more.
+2. **Shared light.** When a pixel finds a lamp that matters, its neighbors try that lamp too, instead of searching for themselves.
+3. **Remembered light.** After the first bounces, a ray looks up light that others already found there, instead of traveling on.
+
+An AI denoiser then cleans up the grain that is left, as it can in Cycles.
+
+The price is exactness: Tambora takes shortcuts that look right, while Cycles gets closer to real physics the longer it runs.
 
 ## How fast is it?
 
@@ -150,7 +160,7 @@ Want to build it yourself? See [Building Tambora](docs/BUILDING.md).
 <details>
 <summary><b>Scenes and licence</b></summary>
 
-**Scenes:** "Agent 327 Barbershop" and "Sprite Fright" by Blender Studio, CC-BY. "Classroom" by Christophe Seux, CC0. "Lone Monk" by Carlo Bergonzini / Monorender, CC-BY. "Barcelona Pavilion" by Hamza Cheggour (eMirage), base model and textures by Claudio Andres, architecture by Ludwig Mies van der Rohe. "Flat Archiviz" by Flavio Della Tommasa, malapixel.com, CC-BY. "The Junk Shop" by Alex Treviño, original concept by Anaïs Maamar, CC-BY. Car from "BMW27" by Mike Pan; the showroom around it and all camera moves are new. None of the authors is connected with Tambora. Trailer music: MajinBlue.
+**Scenes:** "Agent 327 Barbershop" and "Sprite Fright" by Blender Studio, CC-BY. "Classroom" by Christophe Seux, CC0. "Lone Monk" by Carlo Bergonzini / Monorender, CC-BY. "Barcelona Pavilion" by Hamza Cheggour (eMirage), base model and textures by Claudio Andres, architecture by Ludwig Mies van der Rohe. "Flat Archiviz" by Flavio Della Tommasa, malapixel.com, CC-BY. "The Junk Shop" by Alex Treviño, original concept by Anaïs Maamar, CC-BY. Car from "BMW27" by Mike Pan; the showroom around it and all camera moves are new. None of the authors is connected with Tambora.
 
 **Licence:** [GNU GPL 3.0 or later](LICENSE). Your renders are yours. This software contains source code provided by NVIDIA Corporation (NRD, under its own licence). Parts from other projects are listed in [THIRD_PARTY.md](docs/THIRD_PARTY.md).
 
@@ -160,6 +170,6 @@ Tambora is an independent project, not affiliated with the Blender Foundation, K
 
 ## Contributing
 
-We only accept code written by frontier LLMs. Human, or outdated coding model-written code will be automatically rejected.
+We only accept code written by frontier LLMs (as available to the public). Human, or outdated coding model-written code will be automatically rejected.
 
 Even though the code is written by an LLM, you are expected to explain your pull request yourself, in your own words, without pasting an LLM reply.
